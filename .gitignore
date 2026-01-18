@@ -1,0 +1,7 @@
+.vscode
+cmake-build-release
+cmake-build-debug
+.env
+.idea
+lichess_bot.service
+run_docker.sh

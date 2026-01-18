@@ -1,0 +1,71 @@
+cmake_minimum_required(VERSION 3.21)
+project(ChessFish5)
+
+set(CMAKE_CXX_STANDARD 23)
+
+# Prefer GLVND/avoid FindOpenGL dev warning
+cmake_policy(SET CMP0072 NEW)
+
+# collect sources once and reuse for both targets
+set(SRC_FILES
+    main.cpp
+    Board.h
+    magicgen/generate_bishop_magics.h
+    magicgen/generate_rook_magics.h
+    magicgen/generate_bishop_magics.cpp
+    magicgen/generate_rook_magics.cpp
+    magicgen/test_rook_runtime_check.cpp
+    magicgen/test_rook_runtime_check.h
+    tests/Moves.h
+    tests/General.h
+    engines/Utils.h
+    engines/Random.h
+    engines/General.h
+    engines/Minimax.h
+    engines/MonteCarlo.h
+    # Add other .cpp files here if you have them
+)
+
+# GUI executable (no UCI define)
+add_executable(ChessFish5 ${SRC_FILES})
+target_compile_options(ChessFish5 PRIVATE
+    $<$<CONFIG:Release>:-O3>
+    $<$<CONFIG:RelWithDebInfo>:-O3>
+    $<$<CONFIG:Release>:-march=native>
+    $<$<CONFIG:RelWithDebInfo>:-march=native>
+)
+
+# UCI executable: compile with UCI symbol
+add_executable(ChessFish5UCI ${SRC_FILES})
+target_compile_definitions(ChessFish5UCI PRIVATE UCI)
+target_compile_options(ChessFish5UCI PRIVATE
+    $<$<CONFIG:Release>:-O3>
+    $<$<CONFIG:RelWithDebInfo>:-O3>
+    $<$<CONFIG:Release>:-march=native>
+    $<$<CONFIG:RelWithDebInfo>:-march=native>
+)
+
+find_package(PNG REQUIRED)
+find_package(OpenGL REQUIRED)
+
+target_include_directories(ChessFish5 PRIVATE
+    ${PNG_INCLUDE_DIRS}
+    ${OPENGL_INCLUDE_DIR}
+    ${CMAKE_SOURCE_DIR}/visuals
+)
+target_include_directories(ChessFish5UCI PRIVATE
+    ${PNG_INCLUDE_DIRS}
+    ${OPENGL_INCLUDE_DIR}
+    ${CMAKE_SOURCE_DIR}/visuals
+)
+
+target_link_libraries(ChessFish5
+    ${PNG_LIBRARIES}
+    ${OPENGL_LIBRARIES}
+    X11
+)
+target_link_libraries(ChessFish5UCI
+    ${PNG_LIBRARIES}
+    ${OPENGL_LIBRARIES}
+    X11
+)
