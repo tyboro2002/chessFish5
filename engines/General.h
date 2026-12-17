@@ -92,11 +92,15 @@ inline std::pair<int,int> SearchOpeningBook(const GameState &st) {
 // - searchDepth: for plain minimax this is depth; for iterative deepening this is maxDepth
 // - timeLimitMs: time limit in milliseconds for iterative deepening (ignored for plain Minimax)
 // - useOpeningBook: if true, search opening book first before falling back to engine
-inline std::pair<int,int> RunEngine(EngineType type, GameState &st, int searchDepth, int timeLimitMs = 3000, bool useOpeningBook = false) {
+// - mcIterations: number of playouts for the Monte Carlo engine
+inline std::pair<int,int> RunEngine(EngineType type, GameState &st, int searchDepth, int timeLimitMs = 3000, bool useOpeningBook = false, int mcIterations = 200) {
+	g_lastMoveFromBook = false;
+	g_lastCompletedDepth = 0;
 	// Try opening book first if enabled
 	if (useOpeningBook) {
 		std::pair<int,int> bookMove = SearchOpeningBook(st);
 		if (bookMove.first != -1) {
+			g_lastMoveFromBook = true;
 			return bookMove; // Found move in opening book
 		}
 		// No book move found, fall through to engine
@@ -105,10 +109,15 @@ inline std::pair<int,int> RunEngine(EngineType type, GameState &st, int searchDe
 	// Run the specified engine
 	switch (type) {
 		case EngineType::Human: return {-1,-1}; // calling code should avoid invoking engines for human players
-		case EngineType::Minimax: return MinimaxChooseMove(st, searchDepth);
+		case EngineType::Minimax: {
+			ResetSearchHeuristics();
+			auto mv = MinimaxChooseMove(st, searchDepth);
+			g_lastCompletedDepth = searchDepth;
+			return mv;
+		}
 		case EngineType::MinimaxIterative: return MinimaxChooseMoveIterative(st, searchDepth, timeLimitMs);
 	    case EngineType::Random: return RandomChooseMove(st);
-	    case EngineType::MonteCarlo: return MonteCarloChooseMove(st, /*iterations*/200, /*seed*/0, /*playoutDepth*/200);
+	    case EngineType::MonteCarlo: return MonteCarloChooseMove(st, mcIterations, /*seed*/0, /*playoutDepth*/200);
 		default: return {-1,-1};
 	}
 }

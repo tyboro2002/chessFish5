@@ -1,9 +1,12 @@
 #define OLC_PGE_APPLICATION
+#include <filesystem>
 #include "GUIEngine.h"
 #include "../move_generation/General.h"
 #include "../moving/General.h"
 #include "../engines/General.h"
 #include "../engines/TranspositionTable.h" // added: control TT from GUI
+#include <future>
+#include <chrono>
 
 // Helper: convert 0..63 square index to algebraic coordinate (a1..h8)
 inline std::string SquareToAlgebraic(uint8_t sq) {
@@ -46,15 +49,15 @@ public:
     // Engine configuration (choose engine and params here)
     // These are the variables you asked to be editable at the top of the file
     // Change these to switch which engine controls each side and its settings.
-    static inline EngineType WHITE_ENGINE = EngineType::Random;
+    static inline EngineType WHITE_ENGINE = EngineType::MinimaxIterative;
     static inline int WHITE_ENGINE_DEPTH = 15;
     static inline int WHITE_ENGINE_TIME_MS = 1000;
     static inline int WHITE_MC_ITERATIONS = 200;
     static inline bool WHITE_USE_OPENING_BOOK = true;
     static inline bool WHITE_USE_TRANSPOSITION_TABLE = false;
 
-    static inline EngineType BLACK_ENGINE = EngineType::Minimax;
-    static inline int BLACK_ENGINE_DEPTH = 3;        // depth for plain minimax or maxDepth for iterative
+    static inline EngineType BLACK_ENGINE = EngineType::MinimaxIterative;
+    static inline int BLACK_ENGINE_DEPTH = 15;        // depth for plain minimax or maxDepth for iterative
     static inline int BLACK_ENGINE_TIME_MS = 1000;  // time limit for iterative deepening (ms)
     static inline int BLACK_MC_ITERATIONS = 200;    // used if MonteCarlo is selected
     static inline bool BLACK_USE_OPENING_BOOK = true;
@@ -65,6 +68,28 @@ public:
     int promoFrom = -1;
     int promoTo = -1;
     bool promoIsWhite = false;
+
+    // The engine thinks on a background thread so the window stays responsive
+    std::future<std::pair<int,int>> engineFuture;
+    bool engineThinking = false;
+    // Search depth of each side's last engine move (0 = none yet, -1 = opening book)
+    int lastDepthWhite = 0, lastDepthBlack = 0;
+
+    bool SideToMoveIsHuman() const {
+        return (gameState.whiteToMove ? WHITE_ENGINE : BLACK_ENGINE) == EngineType::Human;
+    }
+
+    // Stop a running engine search (its move is thrown away)
+    void StopEngine() {
+        if (engineThinking) {
+            g_stopRequested = true;
+            engineFuture.wait();
+            engineThinking = false;
+            g_stopRequested = false;
+        }
+    }
+
+    ~Example() { StopEngine(); }
 
     Example() {
         sAppName = "ChessFish5";
@@ -94,8 +119,25 @@ public:
             {'q', "queen-b.png"},
             {'k', "king-b.png"}
         };
+        // Find the pieces folder: the source tree path baked in by CMake first,
+        // then paths relative to the current working directory.
+        std::string piecesDir = "../assets/pieces/";
+        {
+            const char* candidates[] = {
+#ifdef CHESSFISH_ASSETS_DIR
+                CHESSFISH_ASSETS_DIR "/pieces/",
+#endif
+                "assets/pieces/",
+                "../assets/pieces/",
+                "../../assets/pieces/",
+                "../../../assets/pieces/"
+            };
+            for (const char* dir : candidates) {
+                if (std::filesystem::exists(std::string(dir) + "pawn-w.png")) { piecesDir = dir; break; }
+            }
+        }
         for (const auto& pf : pieceFiles) {
-            std::string filename = "../assets/pieces/";
+            std::string filename = piecesDir;
             filename += pf.filename;
             pieceSprites[pf.symbol] = std::make_unique<olc::Sprite>(filename);
         }
@@ -103,6 +145,8 @@ public:
     }
 
     void ResetBoard() {
+        StopEngine(); // a search for the old game must not touch the new one
+        lastDepthWhite = lastDepthBlack = 0;
         gameState.bitboards.whitePawns   = 0x000000000000FF00ULL;
         gameState.bitboards.whiteRooks   = 0x0000000000000081ULL;
         gameState.bitboards.whiteKnights = 0x0000000000000042ULL;
@@ -121,6 +165,7 @@ public:
         gameState.halfmoveClock = 0;
         gameState.fullmoveNumber = 1;
         gameState.zobristHash = 0;
+        gameState.positionHistory.clear(); // new game: forget the previous game's positions
         selectedSquare = -1;
     // Keep score counters but mark that we haven't recorded the new game's outcome yet
     scoreRecorded = false;
@@ -210,7 +255,7 @@ public:
 
     // Handle mouse click: select square, or if a piece is selected and you click a legal destination, move it
     // Only allow selection/moves when the game is not over. Reset button remains active below.
-    if (!gameOver && GetMouse(0).bPressed) {
+    if (!gameOver && SideToMoveIsHuman() && GetMouse(0).bPressed) {
             int mx = GetMouseX();
             int my = GetMouseY();
             int fx = (mx - boardOffsetX) / SQUARE_SIZE;
@@ -299,57 +344,34 @@ public:
                 ResetBoard();
             }
         }
-        // If it's Black's turn and Black is an engine, let it choose and play a move
-        // (skip if we're waiting for a promotion selection or the game is over)
-        if (!gameState.whiteToMove && !promotionPending && !gameOver && BLACK_ENGINE != EngineType::Human) {
-            // Toggle TT according to GUI setting for Black, run engine, then restore (disable) TT.
-            UseTranspositionTable(BLACK_USE_TRANSPOSITION_TABLE);
-            auto mv = RunEngine(BLACK_ENGINE, gameState, BLACK_ENGINE_DEPTH, BLACK_ENGINE_TIME_MS, BLACK_USE_OPENING_BOOK);
-            UseTranspositionTable(false);
-
-            if (mv.first >= 0 && mv.second >= 0) {
-                int from = mv.first;
-                int to = mv.second;
-                // detect pawn promotion for black (reaches rank 0)
-                bool isPawn = (gameState.bitboards.blackPawns & (1ULL << from));
-                int destRank = to / 8;
-                if (isPawn && destRank == 0) {
-                    MovePiece(gameState, from, to);
-                    uint64_t toMask = (1ULL << to);
-                    auto &bb = gameState.bitboards;
-                    bb.blackPawns &= ~toMask;
-                    // auto-promote to queen for engine moves
-                    bb.blackQueens |= toMask;
-                } else {
-                    MovePiece(gameState, from, to);
-                }
+        // If the side to move is an engine: start it on a background thread, and play its move
+        // once it's ready (skip while waiting for a promotion choice or when the game is over).
+        if (!promotionPending && !gameOver && !SideToMoveIsHuman()) {
+            if (!engineThinking) {
+                bool white = gameState.whiteToMove;
+                EngineType engine = white ? WHITE_ENGINE : BLACK_ENGINE;
+                int depth = white ? WHITE_ENGINE_DEPTH : BLACK_ENGINE_DEPTH;
+                int timeMs = white ? WHITE_ENGINE_TIME_MS : BLACK_ENGINE_TIME_MS;
+                int mcIterations = white ? WHITE_MC_ITERATIONS : BLACK_MC_ITERATIONS;
+                bool useBook = white ? WHITE_USE_OPENING_BOOK : BLACK_USE_OPENING_BOOK;
+                bool useTT = white ? WHITE_USE_TRANSPOSITION_TABLE : BLACK_USE_TRANSPOSITION_TABLE;
+                GameState snapshot = gameState; // the engine works on its own copy
+                engineFuture = std::async(std::launch::async, [=]() mutable {
+                    UseTranspositionTable(useTT);
+                    auto mv = RunEngine(engine, snapshot, depth, timeMs, useBook, mcIterations);
+                    UseTranspositionTable(false);
+                    return mv;
+                });
+                engineThinking = true;
+            } else if (engineFuture.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+                auto mv = engineFuture.get();
+                engineThinking = false;
+                int d = g_lastMoveFromBook ? -1 : g_lastCompletedDepth.load();
+                if (gameState.whiteToMove) lastDepthWhite = d; else lastDepthBlack = d;
+                // MovePiece handles promotions itself (piece encoded in mv.second)
+                if (mv.first >= 0 && mv.second >= 0) MovePiece(gameState, mv.first, mv.second);
             }
         }
-
-    // If it's White's turn and White is an engine, let it choose and play a move
-    if (gameState.whiteToMove && !promotionPending && !gameOver && WHITE_ENGINE != EngineType::Human) {
-            // Toggle TT according to GUI setting for White, run engine, then restore (disable) TT.
-            UseTranspositionTable(WHITE_USE_TRANSPOSITION_TABLE);
-            auto mvw = RunEngine(WHITE_ENGINE, gameState, WHITE_ENGINE_DEPTH, WHITE_ENGINE_TIME_MS, WHITE_USE_OPENING_BOOK);
-            UseTranspositionTable(false);
-
-            if (mvw.first >= 0 && mvw.second >= 0) {
-                int from = mvw.first;
-                int to = mvw.second;
-                bool isPawn = (gameState.bitboards.whitePawns & (1ULL << from));
-                int destRank = to / 8;
-                if (isPawn && destRank == 7) {
-                    MovePiece(gameState, from, to);
-                    uint64_t toMask = (1ULL << to);
-                    auto &bb = gameState.bitboards;
-                    bb.whitePawns &= ~toMask;
-                    // auto-promote to queen for engine moves
-                    bb.whiteQueens |= toMask;
-                } else {
-                    MovePiece(gameState, from, to);
-                }
-            }
-    }
 
         DrawChessBoard(gameState);
         return true;
@@ -470,6 +492,7 @@ public:
     int textY = uiY + btnH + 12;
     std::string turn = state.whiteToMove ? "White to move" : "Black to move";
     DrawString(textX, textY, turn, olc::WHITE, 2);
+    if (engineThinking) DrawString(textX, textY + 66, "Thinking...", olc::Pixel(160,200,255), 2);
 
     // Endgame result (if any)
     EndGameResult eg = GetEndGameResult(state);
@@ -490,6 +513,22 @@ public:
     // Draw running score (persistent across games until program exit)
     std::string score = "Score W-B-D: " + std::to_string(scoreWhite) + "-" + std::to_string(scoreBlack) + "-" + std::to_string(scoreDraws);
     DrawString(textX, textY + 120, score, olc::WHITE, 2);
+
+    // Search depth per side: the last move's depth, or the live depth while that side thinks
+    auto depthLine = [&](bool white) -> std::string {
+        std::string name = white ? "White" : "Black";
+        EngineType eng = white ? WHITE_ENGINE : BLACK_ENGINE;
+        if (eng == EngineType::Human) return name + ": human";
+        if (eng == EngineType::Random || eng == EngineType::MonteCarlo) return name + ": no depth";
+        if (engineThinking && state.whiteToMove == white)
+            return name + " depth: " + std::to_string(g_lastCompletedDepth.load()) + "..";
+        int d = white ? lastDepthWhite : lastDepthBlack;
+        if (d < 0) return name + ": book move";
+        if (d == 0) return name + " depth: -";
+        return name + " depth: " + std::to_string(d);
+    };
+    DrawString(textX, textY + 152, depthLine(true), olc::Pixel(200,200,200), 2);
+    DrawString(textX, textY + 174, depthLine(false), olc::Pixel(200,200,200), 2);
 
     // Castling rights
     auto rights = state.castlingRights;

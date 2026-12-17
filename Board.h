@@ -27,6 +27,7 @@ struct GameState {
     uint64_t zobristHash;   // Optional, for transposition table
     
     // 3-fold repetition tracking
-    std::vector<uint64_t> positionHistory; // History of position hashes
-    std::unordered_map<uint64_t, int> positionCounts; // Hash -> count of occurrences
+    // Zobrist keys of the positions since the last pawn move or capture (the only ones that can
+    // repeat). The last entry is the current position. Used for 3-fold repetition.
+    std::vector<uint64_t> positionHistory;
 };

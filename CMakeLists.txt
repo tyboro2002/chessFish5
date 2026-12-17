@@ -46,6 +46,7 @@ target_compile_options(ChessFish5UCI PRIVATE
 )
 
 find_package(PNG REQUIRED)
+find_package(Threads REQUIRED) # engine search runs on a background thread
 find_package(OpenGL REQUIRED)
 
 target_include_directories(ChessFish5 PRIVATE
@@ -63,9 +64,15 @@ target_link_libraries(ChessFish5
     ${PNG_LIBRARIES}
     ${OPENGL_LIBRARIES}
     X11
+    Threads::Threads
 )
 target_link_libraries(ChessFish5UCI
     ${PNG_LIBRARIES}
     ${OPENGL_LIBRARIES}
     X11
+    Threads::Threads
 )
+
+# Let the GUI find the piece images no matter which folder it is started from
+target_compile_definitions(ChessFish5 PRIVATE CHESSFISH_ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets")
+target_compile_definitions(ChessFish5UCI PRIVATE CHESSFISH_ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets")

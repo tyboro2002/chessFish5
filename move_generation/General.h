@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstdint>
+#include <vector>
+#include <utility>
 #include "Knight.h"
 #include "Pawn.h"
 #include "Bishop.h"
@@ -244,6 +246,40 @@ inline uint64_t GenerateMovesForSquare(const GameState &state, uint8_t sq) {
 }
 
 
+// Generate every legal move for the side to move as (from, encodedTo) pairs.
+// Pawn moves to the last rank are expanded into 4 moves: queen, rook, bishop and knight
+// promotion (see EncodePromotion in moving/General.h).
+inline void GenerateAllMoves(const GameState &state, std::vector<std::pair<int,int>> &out) {
+    out.clear();
+    const Bitboards &bb = state.bitboards;
+    uint64_t own = state.whiteToMove
+        ? (bb.whitePawns | bb.whiteKnights | bb.whiteBishops | bb.whiteRooks | bb.whiteQueens | bb.whiteKing)
+        : (bb.blackPawns | bb.blackKnights | bb.blackBishops | bb.blackRooks | bb.blackQueens | bb.blackKing);
+    uint64_t pawns = bb.whitePawns | bb.blackPawns;
+    while (own) {
+        int sq = __builtin_ctzll(own);
+        own &= own - 1ULL;
+        uint64_t m = GenerateMovesForSquare(state, (uint8_t)sq);
+        bool isPawn = (pawns >> sq) & 1ULL;
+        while (m) {
+            int to = __builtin_ctzll(m);
+            m &= m - 1ULL;
+            if (isPawn && (to >= 56 || to <= 7)) {
+                for (int p = 0; p < 4; ++p) out.emplace_back(sq, EncodePromotion(to, p));
+            } else {
+                out.emplace_back(sq, to);
+            }
+        }
+    }
+}
+
+inline std::vector<std::pair<int,int>> GenerateAllMoves(const GameState &state) {
+    std::vector<std::pair<int,int>> out;
+    out.reserve(64);
+    GenerateAllMoves(state, out);
+    return out;
+}
+
 // Return true if the side to move has at least one legal move
 inline bool HasAnyLegalMove(const GameState &state) {
 	const Bitboards &bb = state.bitboards;
@@ -419,12 +455,12 @@ inline bool IsInsufficientMaterial(const GameState &state) {
 inline bool IsThreefoldRepetition(const GameState &state) {
     if (state.positionHistory.empty()) return false;
     
-    // Get the current position hash (last entry in history)
+    // Count how often the current position (last entry) occurred since the last irreversible move
     uint64_t currentHash = state.positionHistory.back();
-    
-    // Check if this position has occurred 3+ times
-    auto it = state.positionCounts.find(currentHash);
-    return (it != state.positionCounts.end() && it->second >= 3);
+    int count = 0;
+    for (uint64_t h : state.positionHistory)
+        if (h == currentHash && ++count >= 3) return true;
+    return false;
 }
 
 inline EndGameResult GetEndGameResult(const GameState &state) {

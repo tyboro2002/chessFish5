@@ -7,151 +7,140 @@
 #include <algorithm>
 #include <tuple>
 #include <chrono>
+#include <atomic>
 #include "../Board.h"
 #include "../move_generation/General.h"
 #include "../moving/General.h"
 #include "Utils.h"
 #include "TranspositionTable.h" // moved TT handling to separate file
 
+// ---- Search time control ----
+// When g_searchUseDeadline is set, the search checks the clock every 16 nodes and stops as soon
+// as the deadline passes (g_searchAborted). Results of an aborted search are thrown away.
+static bool g_searchUseDeadline = false;
+static bool g_searchAborted = false;
+static std::chrono::steady_clock::time_point g_searchDeadline;
+static uint32_t g_searchNodes = 0;
+// Set from another thread (UCI "stop") to end the current search as soon as possible
+static std::atomic<bool> g_stopRequested{false};
+
+// Search progress, readable from other threads (shown in the GUI):
+// deepest fully searched depth of the current/last search (0 = none), and whether the last
+// move came from the opening book.
+static std::atomic<int> g_lastCompletedDepth{0};
+static std::atomic<bool> g_lastMoveFromBook{false};
+
+// Optional hook called after each finished depth of iterative deepening (used by UCI "info" lines)
+static void (*g_searchInfoCallback)(int depth, int scoreForMover, std::pair<int,int> move) = nullptr;
+
+static inline bool SearchTimeUp() {
+    if (g_searchAborted) return true;
+    if ((++g_searchNodes & 15u) != 0) return false;
+    if (g_stopRequested.load(std::memory_order_relaxed)) { g_searchAborted = true; return true; }
+    if (!g_searchUseDeadline) return false;
+    if (std::chrono::steady_clock::now() >= g_searchDeadline) g_searchAborted = true;
+    return g_searchAborted;
+}
+
+// MATE_SCORE / MATE_THRESHOLD live in TranspositionTable.h: checkmate scores are
+// MATE_SCORE + remaining depth, and |score| > MATE_THRESHOLD means a forced mate was found.
+
+// Score for the side to move having no legal moves: checkmate or stalemate.
+// A mate found with more depth remaining is closer to the root, so it scores higher for the winner.
+static inline int NoMovesScore(const GameState &st, int depth) {
+    if (!IsInCheck(st, st.whiteToMove)) return 0; // stalemate
+    return st.whiteToMove ? -(MATE_SCORE + depth) : (MATE_SCORE + depth);
+}
+
+// Order moves: table move, captures (most valuable victim, least valuable attacker), queen
+// promotions, killer moves, history; under-promotions last.
+static inline void OrderMoves(const GameState &st, int depth, std::vector<std::pair<int,int>> &moves,
+                              int ttFrom, int ttTo) {
+    const Bitboards &bb = st.bitboards;
+    uint64_t pawns = bb.whitePawns | bb.blackPawns;
+    std::vector<std::pair<int, std::pair<int,int>>> scored;
+    scored.reserve(moves.size());
+    for (const auto &m : moves) {
+        int from = m.first, to = m.second, toSq = MoveToSq(to);
+        bool isPawn = (pawns >> from) & 1ULL;
+        int victim = PieceValueAt(st, (uint8_t)toSq);
+        if (isPawn && victim == 0 && ((from ^ toSq) & 7)) victim = 100; // en passant
+        int score;
+        if (from == ttFrom && to == ttTo) score = 10000000;
+        else if (to != toSq) score = -1000000;                      // under-promotion
+        else if (victim) score = 1000000 + victim * 10 - PieceValueAt(st, (uint8_t)from) / 10;
+        else if (isPawn && (toSq >= 56 || toSq <= 7)) score = 900000; // queen promotion
+        else if (IsKillerMove(depth, from, toSq)) score = 800000;
+        else score = std::min(GetHistoryScore(from, toSq), 700000);
+        scored.push_back({score, m});
+    }
+    std::stable_sort(scored.begin(), scored.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+    for (size_t k = 0; k < moves.size(); ++k) moves[k] = scored[k].second;
+}
+
 // Minimax with alpha-beta pruning: returns score from White's perspective
 static int Minimax(const GameState &st, int depth, int alpha, int beta) {
-    const int MATE_SCORE = 1000000; // High score for checkmate
-    const int MATE_THRESHOLD = MATE_SCORE - 100; // Threshold to detect mate-in-N
-    bool movingIsWhite = st.whiteToMove;
+    if (SearchTimeUp()) return 0; // out of time: value is discarded by the caller
+
+    // Draws by rule come first, so a stored table score can never hide them
+    if (IsThreefoldRepetition(st) || st.halfmoveClock >= 100 || IsInsufficientMaterial(st)) return 0;
 
     // Transposition table probe
-    int originalAlpha = alpha;
-    int ttValue = 0;
+    const int originalAlpha = alpha, originalBeta = beta;
+    int ttValue = 0, ttFrom = -1, ttTo = -1;
     if (TTEnabled()) {
-        if (TTProbe(st, depth, alpha, beta, ttValue)) return ttValue;
+        if (TTProbe(st, depth, alpha, beta, ttValue, &ttFrom, &ttTo)) return ttValue;
     }
 
-    // Check for 3-fold repetition draw
-    if (IsThreefoldRepetition(st)) {
-        if (TTEnabled()) TTStore(st, depth, 0, TT_EXACT, -1, -1);
-        return 0;
-    }
-
-    // Check for endgame conditions
-    bool hasAny = false;
-    for (uint8_t sq = 0; sq < 64; ++sq) {
-        if (GenerateMovesForSquare(st, sq)) { hasAny = true; break; }
-    }
-    if (!hasAny) {
-        int ret;
-        if (IsInCheck(st, movingIsWhite)) {
-            if (movingIsWhite) ret = -MATE_SCORE + depth; // Mate-in-N for Black
-            else ret = MATE_SCORE - depth; // Mate-in-N for White
-        } else ret = 0; // Stalemate
-        if (TTEnabled()) TTStore(st, depth, ret, TT_EXACT, -1, -1);
-        return ret;
-    }
-
-    // Leaf node evaluation
-    if (depth == 0) {
-        int leaf = EvaluateMaterial(st);
-        if (TTEnabled()) TTStore(st, depth, leaf, TT_EXACT, -1, -1);
+    // Leaf: still detect mate/stalemate, otherwise evaluate
+    if (depth <= 0) {
+        int leaf = HasAnyLegalMove(st) ? EvaluateMaterial(st) : NoMovesScore(st, 0);
+        if (TTEnabled()) TTStore(st, 0, leaf, TT_EXACT, -1, -1);
         return leaf;
     }
 
-    // Move ordering and recursive search
-    if (movingIsWhite) {
-        int best = std::numeric_limits<int>::min() / 2;
-        struct ScoredMove { int from; int to; int score; };
-        std::vector<ScoredMove> movesList;
-        movesList.reserve(64);
-
-        // Generate and score moves
-        for (uint8_t sq = 0; sq < 64; ++sq) {
-            uint64_t mv = GenerateMovesForSquare(st, sq);
-            uint64_t m = mv;
-            while (m) {
-                int to = __builtin_ctzll(m);
-                m &= m - 1ULL;
-                int score = 0;
-                score += PieceValueAt(st, to); // Prefer captures
-                int fromRank = sq / 8; int toRank = to / 8;
-                if (fromRank == 6 && toRank == 7) score += 10000; // Promotion bonus
-                GameState s2 = st;
-                MovePiece(s2, sq, to);
-                if (IsInCheck(s2, !movingIsWhite)) score += 5000; // Prioritize checks
-                if (IsKillerMove(sq, to)) score += 3000; // Killer move heuristic
-                score += GetHistoryScore(sq, to); // History heuristic
-                movesList.push_back({sq, to, score});
-            }
-        }
-        std::sort(movesList.begin(), movesList.end(), [](const ScoredMove &a, const ScoredMove &b){ return a.score > b.score; });
-
-        // Search moves
-        for (auto &mv : movesList) {
-            GameState s2 = st;
-            MovePiece(s2, mv.from, mv.to);
-            int val = Minimax(s2, depth - 1, alpha, beta);
-            if (val > best) best = val;
-            if (best > alpha) alpha = best;
-            if (alpha >= beta) {
-                if (TTEnabled()) TTStore(st, depth, best, TT_LOWER, mv.from, mv.to);
-                UpdateKillerMove(mv.from, mv.to);
-                UpdateHistoryScore(mv.from, mv.to, depth);
-                return best; // Beta cutoff
-            }
-        }
-        if (TTEnabled()) {
-            int flag = TT_EXACT;
-            if (best <= originalAlpha) flag = TT_UPPER;
-            else if (best >= beta) flag = TT_LOWER;
-            TTStore(st, depth, best, flag, -1, -1);
-        }
-        return best;
-    } else {
-        int best = std::numeric_limits<int>::max() / 2;
-        struct ScoredMove { int from; int to; int score; };
-        std::vector<ScoredMove> movesList;
-        movesList.reserve(64);
-
-        // Generate and score moves
-        for (uint8_t sq = 0; sq < 64; ++sq) {
-            uint64_t mv = GenerateMovesForSquare(st, sq);
-            uint64_t m = mv;
-            while (m) {
-                int to = __builtin_ctzll(m);
-                m &= m - 1ULL;
-                int score = 0;
-                score += PieceValueAt(st, to);
-                int fromRank = sq / 8; int toRank = to / 8;
-                if (fromRank == 1 && toRank == 0) score += 10000; // Promotion bonus
-                GameState s2 = st;
-                MovePiece(s2, sq, to);
-                if (IsInCheck(s2, !movingIsWhite)) score += 5000; // Prioritize checks
-                if (IsKillerMove(sq, to)) score += 3000; // Killer move heuristic
-                score += GetHistoryScore(sq, to); // History heuristic
-                movesList.push_back({sq, to, score});
-            }
-        }
-        std::sort(movesList.begin(), movesList.end(), [](const ScoredMove &a, const ScoredMove &b){ return a.score > b.score; });
-
-        // Search moves
-        for (auto &mv : movesList) {
-            GameState s2 = st;
-            MovePiece(s2, mv.from, mv.to);
-            int val = Minimax(s2, depth - 1, alpha, beta);
-            if (val < best) best = val;
-            if (best < beta) beta = best;
-            if (alpha >= beta) {
-                if (TTEnabled()) TTStore(st, depth, best, TT_UPPER, mv.from, mv.to);
-                UpdateKillerMove(mv.from, mv.to);
-                UpdateHistoryScore(mv.from, mv.to, depth);
-                return best; // Alpha cutoff
-            }
-        }
-        if (TTEnabled()) {
-            int flag = TT_EXACT;
-            if (best <= originalAlpha) flag = TT_UPPER;
-            else if (best >= beta) flag = TT_LOWER;
-            TTStore(st, depth, best, flag, -1, -1);
-        }
-        return best;
+    std::vector<std::pair<int,int>> moves = GenerateAllMoves(st);
+    if (moves.empty()) {
+        int ret = NoMovesScore(st, depth);
+        if (TTEnabled()) TTStore(st, depth, ret, TT_EXACT, -1, -1);
+        return ret;
     }
+    OrderMoves(st, depth, moves, ttFrom, ttTo);
+
+    const bool maximizing = st.whiteToMove;
+    const uint64_t occ = st.bitboards.whitePawns | st.bitboards.whiteKnights | st.bitboards.whiteBishops |
+                         st.bitboards.whiteRooks | st.bitboards.whiteQueens | st.bitboards.whiteKing |
+                         st.bitboards.blackPawns | st.bitboards.blackKnights | st.bitboards.blackBishops |
+                         st.bitboards.blackRooks | st.bitboards.blackQueens | st.bitboards.blackKing;
+    int best = maximizing ? std::numeric_limits<int>::min() / 2 : std::numeric_limits<int>::max() / 2;
+    int bestFrom = -1, bestTo = -1;
+
+    for (const auto &mv : moves) {
+        GameState s2 = st;
+        MovePiece(s2, mv.first, mv.second);
+        int val = Minimax(s2, depth - 1, alpha, beta);
+        if (g_searchAborted) return 0; // don't store half-searched results
+
+        if (maximizing ? (val > best) : (val < best)) { best = val; bestFrom = mv.first; bestTo = mv.second; }
+        if (maximizing) alpha = std::max(alpha, best); else beta = std::min(beta, best);
+        if (alpha >= beta) {
+            // Cutoff. Remember quiet moves that caused it for move ordering.
+            int toSq = MoveToSq(mv.second);
+            if (!((occ >> toSq) & 1ULL)) {
+                UpdateKillerMove(depth, mv.first, toSq);
+                UpdateHistoryScore(mv.first, toSq, depth);
+            }
+            break;
+        }
+    }
+
+    if (TTEnabled()) {
+        int flag = TT_EXACT;
+        if (best <= originalAlpha) flag = TT_UPPER;      // failed low: true value is at most best
+        else if (best >= originalBeta) flag = TT_LOWER;  // failed high: true value is at least best
+        TTStore(st, depth, best, flag, bestFrom, bestTo);
+    }
+    return best;
 }
 
 
@@ -163,83 +152,82 @@ static int ScoreFromSide(const GameState &st, int depth) {
 }
 
 // Choose move using plain Minimax. Returns pair<fromSq,toSq>, or {-1,-1} if none.
-static std::pair<int,int> MinimaxChooseMove(const GameState &st, int depth) {
-	int bestFrom = -1, bestTo = -1;
-	int bestScore = std::numeric_limits<int>::min() / 2;
+// outScore: best score from the mover's perspective.
+// firstMove: searched first (the best move of the previous iteration).
+// If the time limit runs out, returns the best move among the moves searched completely
+// (and sets *outPartial), or {-1,-1} if not even the first move finished.
+static std::pair<int,int> MinimaxChooseMove(const GameState &st, int depth, int *outScore = nullptr,
+                                            std::pair<int,int> firstMove = {-1, -1}, bool *outPartial = nullptr) {
+	const int INF = std::numeric_limits<int>::max() / 4;
+	g_searchAborted = false;
+	if (outPartial) *outPartial = false;
+	if (depth < 1) depth = 1;
 
-	// collect root moves
-	std::vector<std::pair<int,int>> moves; // (from,to)
-	for (uint8_t sq = 0; sq < 64; ++sq) {
-		uint64_t mv = GenerateMovesForSquare(st, sq);
-		uint64_t m = mv;
-		while (m) {
-			int to = __builtin_ctzll(m);
-			m &= m - 1ULL;
-			moves.emplace_back(sq, to);
-		}
-	}
+	std::vector<std::pair<int,int>> moves = GenerateAllMoves(st); // (from, encodedTo)
 	if (moves.empty()) return {-1,-1};
+	OrderMoves(st, depth, moves, firstMove.first, firstMove.second);
 
-	for (auto &p : moves) {
-		int from = p.first;
-		int to = p.second;
+	const bool white = st.whiteToMove;
+	int bestScore = -INF;
+	std::pair<int,int> best = {-1, -1};
+	for (const auto &mv : moves) {
 		GameState s2 = st;
-		MovePiece(s2, from, to);
-		// Evaluate move from the mover's perspective: ScoreFromSide(s2) is from opponent's
-		// perspective, so negate it to get the mover's value, then maximize.
-		int valForMover = -ScoreFromSide(s2, depth - 1);
+		MovePiece(s2, mv.first, mv.second);
+		// Alpha-beta at the root too: only ask "is this better than the best so far?"
+		int whiteScore = white ? Minimax(s2, depth - 1, bestScore, INF)
+		                       : Minimax(s2, depth - 1, -INF, -bestScore);
+		if (g_searchAborted) {
+			if (best.first == -1) return {-1, -1};
+			if (outPartial) *outPartial = true;
+			break;
+		}
+		int valForMover = white ? whiteScore : -whiteScore;
 		if (valForMover > bestScore) {
 			bestScore = valForMover;
-			bestFrom = from; bestTo = to;
+			best = mv;
 		}
 	}
-    
-	if (bestFrom == -1 && !moves.empty()) return moves[0];
-	return {bestFrom, bestTo};
+
+	if (outScore) *outScore = bestScore;
+	if (best.first == -1) return moves[0];
+	return best;
 }
 
-// Iterative deepening version: searches with increasing depth until time limit
+// Iterative deepening: searches depth 1, 2, 3, ... and returns the best move of the deepest
+// depth reached within timeMillis. The clock is checked inside the search, so it never runs
+// much past the limit. If time runs out partway through a depth, the best move among the moves
+// that depth finished is used (the previous best is always searched first).
 static std::pair<int,int> MinimaxChooseMoveIterative(const GameState &st, int maxDepth = 10, int timeMillis = 5000) {
-	auto startTime = std::chrono::steady_clock::now();
+	using clock = std::chrono::steady_clock;
+	auto startTime = clock::now();
+	if (maxDepth < 1) maxDepth = 1;
+	if (timeMillis < 1) timeMillis = 1;
 	std::pair<int,int> bestMove = {-1, -1};
-	int finalDepth = 0;
-	int finalScore = 0;
-	
+	ResetSearchHeuristics();
+	g_lastCompletedDepth = 0;
+
+	g_searchDeadline = startTime + std::chrono::milliseconds(timeMillis);
+	g_searchUseDeadline = true;
 	for (int depth = 1; depth <= maxDepth; ++depth) {
-		auto currentTime = std::chrono::steady_clock::now();
-		auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(currentTime - startTime).count();
-		
-		// Stop if we're running out of time (leave some buffer for the current iteration)
-		if (elapsed > timeMillis - 500 && depth > 1) {
-			break;
-		}
-		
-		std::pair<int,int> move = MinimaxChooseMove(st, depth);
-		if (move.first != -1) {
-			bestMove = move;
-			finalDepth = depth;
-			
-			// Get the score for this move
-			GameState s2 = st;
-			MovePiece(s2, move.first, move.second);
-			finalScore = -ScoreFromSide(s2, depth - 1);
-		}
-		
-		// Check time again after search
-		currentTime = std::chrono::steady_clock::now();
-		elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(currentTime - startTime).count();
-		if (elapsed > timeMillis) {
-			break;
-		}
+		int score = 0;
+		bool partial = false;
+		std::pair<int,int> move = MinimaxChooseMove(st, depth, &score, bestMove, &partial);
+		if (move.first == -1) break; // no legal moves, or out of time before the first move finished
+		bestMove = move;
+		if (partial) break;          // out of time partway through this depth
+		g_lastCompletedDepth = depth;
+		if (g_searchInfoCallback) g_searchInfoCallback(depth, score, move);
+		if (score > MATE_THRESHOLD || score < -MATE_THRESHOLD) break; // forced mate found
+
+		// Each extra depth takes several times longer than the last one. Don't start a depth
+		// that has no realistic chance of finishing before the deadline.
+		auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(clock::now() - startTime).count();
+		if (elapsed * 3 > timeMillis) break;
 	}
-	
-//	// Print final results
-//	if (bestMove.first != -1) {
-//		std::cout << "Iterative deepening completed: depth=" << finalDepth
-//		          << " move=" << (char)('a' + bestMove.first % 8) << (1 + bestMove.first / 8)
-//		          << "->" << (char)('a' + bestMove.second % 8) << (1 + bestMove.second / 8)
-//		          << " score=" << finalScore << std::endl;
-//	}
-	
+	g_searchUseDeadline = false;
+	g_searchAborted = false;
+
+	// Always return a move, even if not even depth 1 fit in the time limit
+	if (bestMove.first == -1) bestMove = MinimaxChooseMove(st, 1);
 	return bestMove;
 }

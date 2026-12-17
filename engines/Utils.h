@@ -1,6 +1,9 @@
 #pragma once
 // Simple material values
 #include <cstdint>
+#include <cstring>
+#include <cstdlib>
+#include <algorithm>
 #include "../Board.h"
 
 static inline int EvaluateMaterial(const GameState &st) {
@@ -50,12 +53,31 @@ static inline int EvaluateMaterial(const GameState &st) {
 
     // King safety (penalize exposed kings)
     auto countKingExposure = [](uint64_t king, uint64_t pawns) -> int {
-        uint64_t kingZone = king | (king << 8) | (king >> 8) | (king << 1) | (king >> 1);
+        constexpr uint64_t FILE_A = 0x0101010101010101ULL, FILE_H = 0x8080808080808080ULL;
+        // squares next to the king; masks stop the sideways shifts wrapping to the other edge
+        uint64_t kingZone = king | (king << 8) | (king >> 8) | ((king << 1) & ~FILE_A) | ((king >> 1) & ~FILE_H);
         return __builtin_popcountll(kingZone & ~pawns);
     };
 
     score -= 20 * countKingExposure(bb.whiteKing, bb.whitePawns);
     score += 20 * countKingExposure(bb.blackKing, bb.blackPawns);
+
+    // Endgame "mop-up": when one side is clearly ahead and the other has no pawns, reward driving
+    // the losing king to the edge and bringing the winning king closer. Without this the engine
+    // can't find mates (like K+Q vs K) that are deeper than its search.
+    auto mopUp = [&](uint64_t winKing, uint64_t loseKing) -> int {
+        if (!winKing || !loseKing) return 0;
+        int w = __builtin_ctzll(winKing), l = __builtin_ctzll(loseKing);
+        int lf = l & 7, lr = l >> 3;
+        int centerDist = std::max(3 - lf, lf - 4) + std::max(3 - lr, lr - 4); // 0 (center) .. 6 (corner)
+        int kingDist = std::abs((w & 7) - lf) + std::abs((w >> 3) - lr);
+        return 10 * centerDist + 4 * (14 - kingDist);
+    };
+    int material = 0;
+    material += 320 * popcount(bb.whiteKnights) + 330 * popcount(bb.whiteBishops) + 500 * popcount(bb.whiteRooks) + 900 * popcount(bb.whiteQueens);
+    material -= 320 * popcount(bb.blackKnights) + 330 * popcount(bb.blackBishops) + 500 * popcount(bb.blackRooks) + 900 * popcount(bb.blackQueens);
+    if (material >= 400 && !bb.blackPawns) score += mopUp(bb.whiteKing, bb.blackKing);
+    if (material <= -400 && !bb.whitePawns) score -= mopUp(bb.blackKing, bb.whiteKing);
 
     // Return the total score
     return score;
@@ -82,29 +104,44 @@ static inline int PieceValueAt(const GameState &st, uint8_t sq) {
     return 0;
 }
 
-// Killer move table: stores moves that caused beta cutoffs in previous searches
-static int killerMoves[2][64][64] = {}; // [color][from][to]
+// Killer moves: per remaining depth, the two most recent quiet moves that caused a cutoff.
+// Stored as from*256+to+1 (0 = empty).
+static constexpr int MAX_KILLER_DEPTH = 64;
+static int killerMoves[MAX_KILLER_DEPTH][2] = {};
 
-// History heuristic table: stores scores for moves based on their effectiveness in previous searches
+// History heuristic: how often a quiet move caused a cutoff, weighted by depth
 static int historyScores[64][64] = {}; // [from][to]
 
-// Check if a move is a killer move
-static inline bool IsKillerMove(int from, int to) {
-    return killerMoves[0][from][to] > 0 || killerMoves[1][from][to] > 0;
+static inline void ResetSearchHeuristics() {
+    std::memset(killerMoves, 0, sizeof(killerMoves));
+    std::memset(historyScores, 0, sizeof(historyScores));
 }
 
-// Update the killer move table
-static inline void UpdateKillerMove(int from, int to) {
-    int color = 0; // Assume white to move; adjust based on game state if needed
-    killerMoves[color][from][to]++;
+static inline int KillerCode(int from, int to) { return from * 256 + to + 1; }
+
+static inline bool IsKillerMove(int depth, int from, int to) {
+    if (depth < 0 || depth >= MAX_KILLER_DEPTH) return false;
+    int c = KillerCode(from, to);
+    return killerMoves[depth][0] == c || killerMoves[depth][1] == c;
 }
 
-// Get the history score for a move
+static inline void UpdateKillerMove(int depth, int from, int to) {
+    if (depth < 0 || depth >= MAX_KILLER_DEPTH) return;
+    int c = KillerCode(from, to);
+    if (killerMoves[depth][0] != c) {
+        killerMoves[depth][1] = killerMoves[depth][0];
+        killerMoves[depth][0] = c;
+    }
+}
+
 static inline int GetHistoryScore(int from, int to) {
     return historyScores[from][to];
 }
 
-// Update the history heuristic table
 static inline void UpdateHistoryScore(int from, int to, int depth) {
     historyScores[from][to] += depth * depth; // Quadratic depth bonus
+    if (historyScores[from][to] > (1 << 20)) {
+        // keep values bounded: halve the whole table
+        for (auto &row : historyScores) for (int &h : row) h /= 2;
+    }
 }

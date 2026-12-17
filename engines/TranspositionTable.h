@@ -1,75 +1,91 @@
 #pragma once
 
 #include <cstdint>
-#include <unordered_map>
+#include <vector>
+#include "../Zobrist.h"
 #include <cstring>
 #include <algorithm>
 #include "../Board.h"
 
-// Transposition table types & control
+// Transposition table: a fixed-size array indexed by the position's Zobrist key.
 enum TTFlag { TT_EXACT = 0, TT_LOWER = 1, TT_UPPER = 2 };
 struct TTEntry {
-	uint64_t key;
-	int depth;
-	int value;
-	int flag;
-	int bestFrom;
-	int bestTo;
+	uint64_t key;   // full Zobrist key, to detect index collisions (0 = empty)
+	int32_t value;
+	int16_t depth;
+	uint8_t flag;
+	int8_t bestFrom;
+	int16_t bestTo;
 };
 
-static std::unordered_map<uint64_t, TTEntry> g_transpositionTable;
+// Mate scores are MATE_SCORE + (remaining depth at the mated position). In the table they are
+// stored as "plies until mate from this position" so they stay correct when the same position
+// is reached at a different depth or in a later search.
+static constexpr int MATE_SCORE = 1000000;
+static constexpr int MATE_THRESHOLD = 900000;
+
+static inline int TTValueToStore(int value, int depth) {
+	if (value > MATE_THRESHOLD)  return MATE_SCORE - (depth - (value - MATE_SCORE));
+	if (value < -MATE_THRESHOLD) return -(MATE_SCORE - (depth - (-value - MATE_SCORE)));
+	return value;
+}
+static inline int TTValueFromStore(int stored, int depth) {
+	if (stored > MATE_THRESHOLD)  return MATE_SCORE + depth - (MATE_SCORE - stored);
+	if (stored < -MATE_THRESHOLD) return -(MATE_SCORE + depth - (MATE_SCORE + stored));
+	return stored;
+}
+
+static constexpr size_t TT_SIZE = size_t(1) << 20; // 1M entries (~16-24 MB)
 static bool g_useTranspositionTable = false;
 
+static std::vector<TTEntry> &TTTable() {
+	static std::vector<TTEntry> table(TT_SIZE);
+	return table;
+}
+
 static void UseTranspositionTable(bool on) { g_useTranspositionTable = on; }
-static void ClearTranspositionTable() { g_transpositionTable.clear(); }
+static void ClearTranspositionTable() { std::fill(TTTable().begin(), TTTable().end(), TTEntry{}); }
 static bool TTEnabled() { return g_useTranspositionTable; }
 
-// Simple raw-memory FNV-1a 64-bit hash for GameState (replace with Zobrist if available)
-static uint64_t HashGameState(const GameState &st) {
-	const uint8_t *data = reinterpret_cast<const uint8_t*>(&st);
-	size_t len = sizeof(GameState);
-	const uint64_t FNV_OFFSET = 1469598103934665603ULL;
-	const uint64_t FNV_PRIME  = 1099511628211ULL;
-	uint64_t h = FNV_OFFSET;
-	for (size_t i = 0; i < len; ++i) {
-		h ^= (uint64_t)data[i];
-		h *= FNV_PRIME;
-	}
-	return h;
-}
+static uint64_t HashGameState(const GameState &st) { return ComputeZobrist(st); }
 
 // Probe the table. If an exact value is available or probe makes alpha>=beta, return true and set outValue.
 // Otherwise, alpha/beta may be tightened and function returns false.
-static bool TTProbe(const GameState &st, int depth, int &alpha, int &beta, int &outValue) {
+// bestFrom/bestTo (optional) receive the stored best move even when the depth is too shallow
+// to use the value, so the search can try that move first.
+static bool TTProbe(const GameState &st, int depth, int &alpha, int &beta, int &outValue,
+                    int *bestFrom = nullptr, int *bestTo = nullptr) {
 	if (!g_useTranspositionTable) return false;
 	uint64_t key = HashGameState(st);
-	auto it = g_transpositionTable.find(key);
-	if (it == g_transpositionTable.end()) return false;
-	const TTEntry &e = it->second;
+	const TTEntry &e = TTTable()[key & (TT_SIZE - 1)];
+	if (e.key != key) return false;
+	if (bestFrom) *bestFrom = e.bestFrom;
+	if (bestTo) *bestTo = e.bestTo;
 	if (e.depth < depth) return false;
+	int value = TTValueFromStore(e.value, depth);
 	if (e.flag == TT_EXACT) {
-		outValue = e.value;
+		outValue = value;
 		return true;
 	}
-	if (e.flag == TT_LOWER) alpha = std::max(alpha, e.value);
-	if (e.flag == TT_UPPER) beta = std::min(beta, e.value);
+	if (e.flag == TT_LOWER) alpha = std::max(alpha, value);
+	if (e.flag == TT_UPPER) beta = std::min(beta, value);
 	if (alpha >= beta) {
-		outValue = e.value;
+		outValue = value;
 		return true;
 	}
 	return false;
 }
 
-// Store an entry (overwrites existing entry for that key)
+// Store an entry. A slot keeps a deeper result for the same position; otherwise it's replaced.
 static void TTStore(const GameState &st, int depth, int value, int flag, int bestFrom = -1, int bestTo = -1) {
 	if (!g_useTranspositionTable) return;
 	uint64_t key = HashGameState(st);
-	TTEntry ent;
-	ent.key = key;
-	ent.depth = depth;
-	ent.value = value;
-	ent.flag = flag;
-	ent.bestFrom = bestFrom;
-	ent.bestTo = bestTo;
-	g_transpositionTable[key] = ent;
+	TTEntry &e = TTTable()[key & (TT_SIZE - 1)];
+	if (e.key == key && e.depth > depth) return;
+	e.key = key;
+	e.depth = (int16_t)depth;
+	e.value = TTValueToStore(value, depth);
+	e.flag = (uint8_t)flag;
+	e.bestFrom = (int8_t)bestFrom;
+	e.bestTo = (int16_t)bestTo;
 }

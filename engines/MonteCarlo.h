@@ -17,15 +17,7 @@
 // - playoutDepth: max moves per playout
 inline std::pair<int,int> MonteCarloChooseMove(GameState &st, int iterations = 1000, uint32_t seed = 0, int playoutDepth = 200) {
     // gather root moves
-    std::vector<std::pair<int,int>> rootMoves;
-    for (uint8_t sq = 0; sq < 64; ++sq) {
-        uint64_t m = GenerateMovesForSquare(st, sq);
-        while (m) {
-            int to = __builtin_ctzll(m);
-            m &= m - 1ULL;
-            rootMoves.emplace_back(sq, to);
-        }
-    }
+    std::vector<std::pair<int,int>> rootMoves = GenerateAllMoves(st);
     if (rootMoves.empty()) return {-1,-1};
 
     // RNG
@@ -36,15 +28,7 @@ inline std::pair<int,int> MonteCarloChooseMove(GameState &st, int iterations = 1
 
     // helper: pick random move from state using provided rng; returns {-1,-1} if none
     auto PickRandomMoveWithRng = [&](GameState &s) -> std::pair<int,int> {
-        std::vector<std::pair<int,int>> moves;
-        for (uint8_t sq = 0; sq < 64; ++sq) {
-            uint64_t m = GenerateMovesForSquare(s, sq);
-            while (m) {
-                int to = __builtin_ctzll(m);
-                m &= m - 1ULL;
-                moves.emplace_back(sq, to);
-            }
-        }
+        std::vector<std::pair<int,int>> moves = GenerateAllMoves(s);
         if (moves.empty()) return {-1,-1};
         std::uniform_int_distribution<size_t> dist(0, moves.size()-1);
         return moves[dist(rng)];

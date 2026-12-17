@@ -10,9 +10,8 @@ You should see a "bestmove ..." line within a short time.
 
 2) Run the connector locally (Python script)
 $ export LICHESS_TOKEN="your_bot_token_here"
-$ python uci/lichess_bot.py --engine /full/path/to/ChessFish5UCI --depth 4 --persistent
+$ python uci/lichess_bot.py --engine /full/path/to/ChessFish5UCI --depth 4
 
-- --persistent : reuse one engine process per game (better latency).
 - The script auto-accepts incoming challenges. It prints game starts and moves to stdout.
 
 3) Run via Docker (if you built the image)
@@ -32,14 +31,15 @@ $ docker run -e LICHESS_TOKEN=your_bot_token --rm chessfish5-bot
 6) Common problems & quick fixes
 - "no move" or engine silent: re-run the UCI smoke test (step 1) and ensure engine path is correct and executable.
 - Token errors / 401: verify token and scopes, and that it's pasted correctly into LICHESS_TOKEN.
-- Slow moves or timeouts: reduce depth, use --persistent, or increase resources.
+- Slow moves or timeouts: reduce depth, use, or increase resources.
 - If games don't start: ensure the account is a bot account (Lichess bot policy) and token is correct.
 
 7) Advanced
 - To have the bot challenge others automatically, you can use Lichess APIs (POST /api/challenge/{username}) — not covered here.
 - For production, run the Docker container on a VPS and configure a systemd service or container orchestrator.
+- The connector starts one engine process per game and reuses it for every move, sends the real game clock to the engine,
+  accepts standard and from-position challenges (other variants are declined), and restarts the engine if it crashes or hangs.
 
 That's it — challenge your bot from a regular Lichess account and watch the connector accept and the engine play. If you want, I can:
 - add a small health-check endpoint or log file,
-- modify the connector to reuse a single persistent engine process for all games (more complicated),
 - or add per-game process limits / resource controls.

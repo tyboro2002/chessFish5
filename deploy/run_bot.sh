@@ -7,4 +7,4 @@ if [ -z "$LICHESS_TOKEN" ]; then
   echo "Set LICHESS_TOKEN environment variable before running."
   exit 1
 fi
-python ../uci/lichess_bot.py --engine "$ENGINE_BIN" --depth "$DEPTH" --persistent
+python ../uci/lichess_bot.py --engine "$ENGINE_BIN" --depth "$DEPTH"

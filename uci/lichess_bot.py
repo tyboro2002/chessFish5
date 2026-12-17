@@ -1,7 +1,7 @@
 # Minimal Lichess bot connector. Requires: pip install requests
 # Usage: LICHESS_TOKEN=<token> python uci/lichess_bot.py --engine ./ChessFish5UCI --depth 4
 
-import os, sys, time, json, argparse, threading, subprocess
+import os, sys, time, json, argparse, threading, subprocess, queue
 import requests
 from typing import Optional
 import random
@@ -22,6 +22,17 @@ def accept_challenge(challenge_id):
     url = f"{LI_URL}/api/challenge/{challenge_id}/accept"
     r = requests.post(url, headers=HEADERS)
     return r.status_code == 200
+
+SUPPORTED_VARIANTS = ("standard", "fromPosition")
+
+def decline_challenge(challenge_id, reason="generic"):
+    url = f"{LI_URL}/api/challenge/{challenge_id}/decline"
+    try:
+        r = requests.post(url, headers=HEADERS, data={"reason": reason}, timeout=10)
+        return r.status_code == 200
+    except requests.exceptions.RequestException as e:
+        print(f"[challenge] failed to decline {challenge_id}: {e}")
+        return False
 
 def post_move(game_id, move):  # move in UCI (e2e4)
     # Try bot endpoint first (preferred for bot tokens), then fall back to board endpoint.
@@ -59,53 +70,147 @@ def post_move(game_id, move):  # move in UCI (e2e4)
         print("[post_move] Ensure you are using a bot token (Account > OAuth tokens) with 'Play as a bot' / board:play scope.")
     return r_board if r_board is not None else r_bot
 
-def run_uci_and_get_move(engine_path, moves_san, depth):
-    # start engine, send UCI commands, read bestmove
-    try:
-        p = subprocess.Popen([engine_path], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    except FileNotFoundError:
-        print(f"[engine] executable not found: {engine_path}")
-        return None
-    except Exception as e:
-        print(f"[engine] failed to start engine process: {e}")
-        return None
+class UciEngine:
+    """One engine process that is reused for every move of a game, so it keeps its hash table
+    between moves and doesn't pay the start-up cost each time. If the engine crashes or stops
+    answering, it is killed and a fresh one is started on the next request."""
 
-    def send(cmd):
+    def __init__(self, path):
+        self.path = path
+        self.p = None
+        self.lines = None
+
+    @staticmethod
+    def _reader(p, q):
+        # Read engine output on a background thread so we can wait with a timeout.
+        # None in the queue means the engine closed its output (exited or crashed).
         try:
-            p.stdin.write(cmd + "\n")
-            p.stdin.flush()
+            for raw in p.stdout:
+                q.put(raw)
         except Exception:
             pass
+        q.put(None)
 
-    # basic uci handshake (some engines ignore)
-    send("uci")
-    send("isready")
-    # position and search
-    if moves_san.strip():
-        send("position startpos moves " + moves_san.strip())
-    else:
-        send("position startpos")
-    send(f"go depth {depth}")
+    def alive(self):
+        return self.p is not None and self.p.poll() is None
 
-    best = None
-    while True:
-        line = p.stdout.readline()
-        if not line:
-            continue
-        line = line.strip()
-        # debug output for engine lines (optional)
-        if line:
-            print(f"[engine] {line}")
-        if line.startswith("bestmove"):
-            parts = line.split()
-            if len(parts) >= 2:
-                best = parts[1]
-            break
+    def _send(self, cmd):
+        try:
+            self.p.stdin.write(cmd + "\n")
+            self.p.stdin.flush()
+            return True
+        except Exception:
+            return False
+
+    def _wait_for(self, prefix, timeout):
+        """Return the first output line starting with prefix, or None on timeout/engine exit."""
+        deadline = time.time() + timeout
+        while True:
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                print(f"[engine] no '{prefix}' within {timeout:.1f}s")
+                return None
+            try:
+                line = self.lines.get(timeout=remaining)
+            except queue.Empty:
+                continue  # loop re-checks the deadline
+            if line is None:
+                print(f"[engine] engine exited unexpectedly (exit code {self.p.poll()})")
+                return None
+            line = line.strip()
+            if line and not line.startswith("info depth"):
+                print(f"[engine] {line}")
+            if line.startswith(prefix):
+                return line
+
+    def _start(self):
+        self.close()
+        try:
+            self.p = subprocess.Popen([self.path], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                      stderr=subprocess.DEVNULL, text=True, bufsize=1)
+        except FileNotFoundError:
+            print(f"[engine] executable not found: {self.path}")
+            self.p = None
+            return False
+        except Exception as e:
+            print(f"[engine] failed to start engine process: {e}")
+            self.p = None
+            return False
+        self.lines = queue.Queue()
+        threading.Thread(target=self._reader, args=(self.p, self.lines), daemon=True).start()
+        if not self._send("uci") or self._wait_for("uciok", 10) is None:
+            self.close()
+            return False
+        self._send("ucinewgame")
+        return True
+
+    def best_move(self, initial_fen, moves_uci, depth, clock=None, max_wait_ms=0):
+        """Return the engine's move in UCI notation, or None (never blocks forever).
+
+        initial_fen: "startpos"/None, or the FEN the game started from.
+        clock: dict with wtime/btime/winc/binc in ms, or None for games without a clock.
+        max_wait_ms: thinking time per move for games without a clock (0 = engine default).
+        """
+        if not self.alive() and not self._start():
+            return None
+        if not self._send("isready") or self._wait_for("readyok", 10) is None:
+            self.close()
+            return None
+
+        moves_uci = moves_uci.strip()
+        if initial_fen in (None, "", "startpos"):
+            pos, start_white = "position startpos", True
+        else:
+            pos = "position fen " + initial_fen
+            parts = initial_fen.split()
+            start_white = len(parts) < 2 or parts[1] == "w"
+        if moves_uci:
+            pos += " moves " + moves_uci
+        white_to_move = start_white == (len(moves_uci.split()) % 2 == 0)
+        self._send(pos)
+
+        go = f"go depth {depth}"
+        if clock:
+            go += f" wtime {clock['wtime']} btime {clock['btime']} winc {clock['winc']} binc {clock['binc']}"
+            my_ms = clock["wtime"] if white_to_move else clock["btime"]
+            hard_timeout = my_ms / 1000.0 * 0.4 + 0.5   # engine itself uses at most ~1/3 of its time
+        else:
+            if max_wait_ms and max_wait_ms > 0:
+                go += f" movetime {max_wait_ms}"
+            hard_timeout = (max_wait_ms / 1000.0 if max_wait_ms and max_wait_ms > 0 else 3.0) + 10.0
+        self._send(go)
+
+        line = self._wait_for("bestmove", hard_timeout)
+        if line is None:
+            self.close()  # stuck or crashed: a fresh engine is started next time
+            return None
+        parts = line.split()
+        if len(parts) >= 2 and parts[1] != "0000":
+            return parts[1]
+        return None
+
+    def close(self):
+        if self.p is not None:
+            try:
+                self._send("quit")
+                self.p.wait(timeout=1)
+            except Exception:
+                pass
+            try:
+                self.p.kill()
+                self.p.wait(timeout=5)
+            except Exception:
+                pass
+        self.p = None
+
+
+def run_uci_and_get_move(engine_path, moves_uci, depth, clock=None, max_wait_ms=0, initial_fen="startpos"):
+    """One-off helper: start an engine, get one move, stop it."""
+    eng = UciEngine(engine_path)
     try:
-        p.kill()
-    except:
-        pass
-    return best
+        return eng.best_move(initial_fen, moves_uci, depth, clock, max_wait_ms)
+    finally:
+        eng.close()
 
 # New: quick smoke-test to validate engine binary inside container/host.
 def smoke_test_engine(engine_path, depth=1, timeout=6):
@@ -336,6 +441,17 @@ def challenge_bots_loop(my_id: str, my_rating: int, rating_range: int, interval_
         
         time.sleep(interval_s)
 
+def read_clock(state):
+    """Return {'wtime','btime','winc','binc'} in ms from a Lichess gameState, or None if the
+    game has no real clock (correspondence/unlimited games report huge or missing times)."""
+    try:
+        c = {k: int(state[k]) for k in ("wtime", "btime", "winc", "binc")}
+    except (KeyError, TypeError, ValueError):
+        return None
+    if c["wtime"] >= 10**9 or c["btime"] >= 10**9:
+        return None
+    return c
+
 def handle_game(game_id, my_id, engine_path, depth, max_wait_ms):
     # mark game active for coordination
     mark_game_started()
@@ -375,9 +491,13 @@ def handle_game(game_id, my_id, engine_path, depth, max_wait_ms):
                 return
 
         # At this point 'resp' is an open stream (from board or bot endpoint)
+        engine = UciEngine(engine_path)  # one engine process for the whole game
         try:
             moves_seen = ""
             color = None
+            clock = None
+            initial_fen = "startpos"
+            start_white = True
             for raw in resp.iter_lines(decode_unicode=True):
                 if raw is None or raw == b'':
                     continue
@@ -390,35 +510,68 @@ def handle_game(game_id, my_id, engine_path, depth, max_wait_ms):
                     # determine color and initial moves
                     white = ob.get("white",{}).get("id","")
                     color = "white" if white == my_id else "black"
-                    moves_seen = ob.get("state",{}).get("moves","").strip()
+                    variant = ob.get("variant",{}).get("key","standard")
+                    if variant not in SUPPORTED_VARIANTS:
+                        print(f"[{game_id}] variant '{variant}' not supported; not playing this game")
+                        break
+                    initial_fen = ob.get("initialFen", "startpos") or "startpos"
+                    if initial_fen != "startpos":
+                        parts = initial_fen.split()
+                        start_white = len(parts) < 2 or parts[1] == "w"
+                    st = ob.get("state",{})
+                    moves_seen = st.get("moves","").strip()
+                    clock = read_clock(st)
+                    if st.get("status", "started") != "started":
+                        break  # game already over
                 elif t == "gameState":
                     moves_seen = ob.get("moves","").strip()
+                    clock = read_clock(ob)
+                    if ob.get("status", "started") != "started":
+                        break  # game over
                 else:
                     continue
                 # decide if it's our turn
                 moves_list = moves_seen.split() if moves_seen else []
                 moves_count = len(moves_list)
-                our_turn = (color == "white" and moves_count % 2 == 0) or (color == "black" and moves_count % 2 == 1)
+                # side to move: from the starting position (may be a FEN) plus the moves played
+                white_to_move = start_white == (moves_count % 2 == 0)
+                our_turn = (color == "white") == white_to_move
                 if our_turn:
                     moves_san = " ".join(moves_list)
-                    print(f"[{game_id}] our_turn. moves so far: '{moves_san}'  (non-persistent)")
-                    # max_wait_ms is milliseconds; convert to seconds for timeout_seconds (None means auto heuristic)
-                    timeout_seconds = (max_wait_ms / 1000.0) if (max_wait_ms and max_wait_ms > 0) else None
-                    best = run_uci_and_get_move(engine_path, moves_san, depth)
+                    print(f"[{game_id}] our turn. moves so far: '{moves_san}'")
+                    started = time.time()
+                    best = engine.best_move(initial_fen, moves_san, depth, clock, max_wait_ms)
+                    if not best:
+                        print(f"[{game_id}] engine gave no move; retrying once with a fresh engine")
+                        retry_clock = None
+                        if clock:
+                            # our clock kept running during the failed attempt
+                            used_ms = int((time.time() - started) * 1000)
+                            retry_clock = dict(clock)
+                            key = "wtime" if color == "white" else "btime"
+                            retry_clock[key] = max(100, clock[key] - used_ms)
+                        best = engine.best_move(initial_fen, moves_san, depth, retry_clock, max_wait_ms)
                     print(f"[{game_id}] engine returned: {best}")
                     if not best:
                         print(f"[{game_id}] engine returned no move (timeout or error)")
                         break
-                    rpost = post_move(game_id, best)
-                    if rpost is None:
-                        print(f"[{game_id}] post_move returned None")
-                        break
-                    if rpost.status_code == 200:
-                        print(f"[{game_id}] played {best}")
-                    else:
-                        print(f"[{game_id}] failed move {best}, status {rpost.status_code}, body={rpost.text}")
-                        break
+                    # Post the move. Network errors, rate limits (429) and server errors (5xx) are
+                    # retried; a rejection (other 4xx) isn't, but we stay in the game either way
+                    # instead of abandoning it.
+                    for attempt in range(4):
+                        rpost = post_move(game_id, best)
+                        status = rpost.status_code if rpost is not None else None
+                        if status == 200:
+                            print(f"[{game_id}] played {best}")
+                            break
+                        if status is not None and 400 <= status < 500 and status != 429:
+                            print(f"[{game_id}] move {best} rejected (status {status}): {rpost.text[:200]}")
+                            break
+                        wait = 0.5 * (attempt + 1)
+                        print(f"[{game_id}] posting {best} failed (status {status}); retrying in {wait:.1f}s")
+                        time.sleep(wait)
         finally:
+            engine.close()
             if resp is not None:
                 try:
                     resp.close()
@@ -445,7 +598,15 @@ def event_loop(engine_path, depth, max_wait):
             if et == "challenge":
                 chal = ev.get("challenge",{})
                 cid = chal.get("id")
-                print("Incoming challenge:", cid, "from", chal.get("challenger",{}).get("id"))
+                challenger = chal.get("challenger",{}).get("id")
+                if challenger == my_id:
+                    continue  # our own outgoing challenge (from --challenge-bots)
+                variant = chal.get("variant",{}).get("key","standard")
+                print("Incoming challenge:", cid, "from", challenger, "variant", variant)
+                if variant not in SUPPORTED_VARIANTS:
+                    print(f"Declining {cid}: variant '{variant}' is not supported")
+                    decline_challenge(cid, "standard")  # "I only play standard chess"
+                    continue
                 accept_challenge(cid)
             elif et == "gameStart":
                 game = ev.get("game",{})
@@ -459,7 +620,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--engine", required=True, help="path to UCI engine binary")
     ap.add_argument("--depth", type=int, default=7, help="search depth for engine go depth")
-    ap.add_argument("--max-wait", type=int, default=1000, help="max milliseconds to wait for engine per move (0 = auto heuristic)")
+    ap.add_argument("--max-wait", type=int, default=3000, help="thinking time in ms per move for games WITHOUT a clock (timed games use the real clock)")
     # Open seeks (auto-find opponents)
     ap.add_argument("--open-seeks", action="store_true", help="create public open seeks so opponents can play the bot")
     ap.add_argument("--seek-interval", type=int, default=30, help="seconds between open seek posts")
@@ -484,8 +645,8 @@ if __name__ == "__main__":
 
     # If open seeks requested, start background poster thread (will post only when not in a game)
     if args.open_seeks:
-        t = threading.Thread(target=open_seek_loop, args=(args.seek_interval, args.seek_time, args.seek_inc, args.seek_rated, args.seek_color), daemon=True)
-        t.start()
+        t_seek = threading.Thread(target=open_seek_loop, args=(args.seek_interval, args.seek_time, args.seek_inc, args.seek_rated, args.seek_color), daemon=True)
+        t_seek.start()
 
     # If challenging bots, start that loop
     if args.challenge_bots:
@@ -494,28 +655,14 @@ if __name__ == "__main__":
         t_challenge = threading.Thread(target=challenge_bots_loop, args=(my_id, my_rating, args.rating_range, args.challenge_interval, args.challenge_time, args.challenge_inc, args.challenge_rated), daemon=True)
         t_challenge.start()
 
+    # Main event loop; reconnect if Lichess closes the stream or the network drops
     try:
-        event_loop(args.engine, args.depth, args.max_wait)
-    except KeyboardInterrupt:
-        print("Exiting")
-        t.start()
-
-    # If challenging bots, start that loop
-    if args.challenge_bots:
-        my_id = get_my_id()
-        my_rating = requests.get(f"{LI_URL}/api/account", headers=HEADERS).json().get("perfs", {}).get("blitz", {}).get("rating", 1500)
-        t_challenge = threading.Thread(target=challenge_bots_loop, args=(my_id, my_rating, args.rating_range, args.challenge_interval, args.challenge_time, args.challenge_inc, args.challenge_rated), daemon=True)
-        t_challenge.start()
-
-    try:
-        event_loop(args.engine, args.depth, args.max_wait)
-    except KeyboardInterrupt:
-        print("Exiting")
-        my_rating = requests.get(f"{LI_URL}/api/account", headers=HEADERS).json().get("perfs", {}).get("blitz", {}).get("rating", 1500)
-        t_challenge = threading.Thread(target=challenge_bots_loop, args=(my_id, my_rating, args.rating_range, args.challenge_interval, args.challenge_time, args.challenge_inc, args.challenge_rated), daemon=True)
-        t_challenge.start()
-
-    try:
-        event_loop(args.engine, args.depth, args.max_wait)
+        while True:
+            try:
+                event_loop(args.engine, args.depth, args.max_wait)
+                print("[main] event stream closed; reconnecting in 5s")
+            except requests.exceptions.RequestException as e:
+                print(f"[main] connection error: {e}; reconnecting in 5s")
+            time.sleep(5)
     except KeyboardInterrupt:
         print("Exiting")

@@ -5,3 +5,5 @@ cmake-build-debug
 .idea
 lichess_bot.service
 run_docker.sh
+.vs
+out/

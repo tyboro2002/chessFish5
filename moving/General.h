@@ -1,14 +1,31 @@
 #pragma once
 
 #include "../Board.h"
+#include "../Zobrist.h"
+#include <cctype>
 
 // Fast, unconditional move application.
 // - Does NOT check move legality.
 // - Updates the appropriate piece bitboard, clears destination if capture, toggles side to move,
 //   updates halfmove clock and fullmove number.
 // - Designed to be very fast (bit operations). Caller must ensure move is legal when needed.
-inline void MovePiece(GameState &state, int fromSq, int toSq) {
-    if ((unsigned)fromSq >= 64u || (unsigned)toSq >= 64u) return;
+// Move encoding used by the engines: bits 0-5 = destination square, bits 6-7 = promotion piece
+// (0 = queen, 1 = rook, 2 = bishop, 3 = knight). A queen promotion is therefore just the plain
+// square number, so a normal (from,to) pair still works everywhere.
+constexpr int MOVE_SQ_MASK = 63;
+inline int  MoveToSq(int encodedTo)            { return encodedTo & MOVE_SQ_MASK; }
+inline char MovePromoChar(int encodedTo)       { return "qrbn"[(encodedTo >> 6) & 3]; }
+inline int  EncodePromotion(int toSq, int idx) { return toSq | ((idx & 3) << 6); }
+
+// promo: piece to promote to when a pawn reaches the last rank ('q','r','b','n', either case).
+// If omitted, the piece encoded in toSq is used (queen for a plain square number).
+inline void MovePiece(GameState &state, int fromSq, int toSq, char promo = 0) {
+    if ((unsigned)fromSq >= 64u || (unsigned)toSq >= 256u) return;
+    if (promo == 0) promo = MovePromoChar(toSq);
+    toSq = MoveToSq(toSq);
+
+    // Make sure the position before this move is recorded (start of game / FEN / after reset)
+    if (state.positionHistory.empty()) state.positionHistory.push_back(ComputeZobrist(state));
     uint64_t fromMask = 1ULL << fromSq;
     uint64_t toMask = 1ULL << toSq;
 
@@ -94,6 +111,19 @@ moved:
         }
     }
 
+    // Promotion: replace a pawn that reached the last rank with the chosen piece
+    if (wasPawn && (toSq >= 56 || toSq <= 7)) {
+        bool white = (bb.whitePawns & toMask) != 0;
+        uint64_t &pawns = white ? bb.whitePawns : bb.blackPawns;
+        pawns &= ~toMask;
+        switch (std::tolower((unsigned char)promo)) {
+            case 'r': (white ? bb.whiteRooks   : bb.blackRooks)   |= toMask; break;
+            case 'b': (white ? bb.whiteBishops : bb.blackBishops) |= toMask; break;
+            case 'n': (white ? bb.whiteKnights : bb.blackKnights) |= toMask; break;
+            default:  (white ? bb.whiteQueens  : bb.blackQueens)  |= toMask; break;
+        }
+    }
+
     // Clear en-passant by default; may be set below for a double pawn push
     state.enPassantSquare = 0;
 
@@ -167,37 +197,10 @@ moved:
     state.whiteToMove = !state.whiteToMove;
     if (state.whiteToMove) state.fullmoveNumber += 1;
     
-    // Track position for 3-fold repetition (using a simple hash of the position)
-    // Reset history on pawn move or capture (irreversible moves)
-    if (wasPawn || capture) {
-        state.positionHistory.clear();
-        state.positionCounts.clear();
-    } else {
-        // Create a simple hash from the essential position data
-        uint64_t posHash = 0;
-        // Hash all piece positions
-        posHash ^= bb.whitePawns; posHash = (posHash << 1) | (posHash >> 63);
-        posHash ^= bb.whiteKnights; posHash = (posHash << 1) | (posHash >> 63);
-        posHash ^= bb.whiteBishops; posHash = (posHash << 1) | (posHash >> 63);
-        posHash ^= bb.whiteRooks; posHash = (posHash << 1) | (posHash >> 63);
-        posHash ^= bb.whiteQueens; posHash = (posHash << 1) | (posHash >> 63);
-        posHash ^= bb.whiteKing; posHash = (posHash << 1) | (posHash >> 63);
-        posHash ^= bb.blackPawns; posHash = (posHash << 1) | (posHash >> 63);
-        posHash ^= bb.blackKnights; posHash = (posHash << 1) | (posHash >> 63);
-        posHash ^= bb.blackBishops; posHash = (posHash << 1) | (posHash >> 63);
-        posHash ^= bb.blackRooks; posHash = (posHash << 1) | (posHash >> 63);
-        posHash ^= bb.blackQueens; posHash = (posHash << 1) | (posHash >> 63);
-        posHash ^= bb.blackKing; posHash = (posHash << 1) | (posHash >> 63);
-        // Include side to move
-        if (state.whiteToMove) posHash ^= 0x123456789ABCDEFULL;
-        // Include castling rights
-        posHash ^= (uint64_t)state.castlingRights << 32;
-        // Include en passant square
-        posHash ^= (uint64_t)state.enPassantSquare << 40;
-        
-        state.positionHistory.push_back(posHash);
-        state.positionCounts[posHash]++;
-    }
-    
-    // Note: zobristHash not updated here.
+    // Track positions for 3-fold repetition. A pawn move or capture can never be undone, so
+    // positions before it can't repeat: start a fresh history there.
+    uint64_t posHash = ComputeZobrist(state);
+    state.zobristHash = posHash;
+    if (wasPawn || capture) state.positionHistory.clear();
+    state.positionHistory.push_back(posHash);
 }
