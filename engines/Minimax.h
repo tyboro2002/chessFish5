@@ -78,6 +78,50 @@ static inline void OrderMoves(const GameState &st, int depth, std::vector<std::p
     for (size_t k = 0; k < moves.size(); ++k) moves[k] = scored[k].second;
 }
 
+// ---- Quiescence search ----
+// At the depth limit, keep searching captures and promotions until the position is quiet.
+// The side to move may "stand pat" (decline all captures) unless it is in check; in check
+// every move (evasion) is searched, so mates at the leaves are still found.
+static int Quiescence(const GameState &st, int alpha, int beta, int qply = 0) {
+    if (SearchTimeUp()) return 0;
+    const bool white = st.whiteToMove;
+    const bool inCheck = IsInCheck(st, white);
+
+    std::vector<std::pair<int,int>> moves = GenerateAllMoves(st);
+    if (moves.empty()) return NoMovesScore(st, 0);
+
+    int best;
+    if (inCheck && qply < 8) {
+        best = white ? std::numeric_limits<int>::min() / 2 : std::numeric_limits<int>::max() / 2;
+    } else {
+        int standPat = EvaluateMaterial(st);
+        if (white) { if (standPat >= beta) return standPat; alpha = std::max(alpha, standPat); }
+        else       { if (standPat <= alpha) return standPat; beta = std::min(beta, standPat); }
+        best = standPat;
+        if (qply >= 32) return best; // safety cap
+    }
+    OrderMoves(st, 0, moves, -1, -1);
+    const uint64_t pawns = st.bitboards.whitePawns | st.bitboards.blackPawns;
+    const bool searchAll = inCheck && qply < 8;
+    for (const auto &mv : moves) {
+        int toSq = MoveToSq(mv.second);
+        bool isPawn = (pawns >> mv.first) & 1ULL;
+        if (!searchAll) {
+            bool capture = PieceValueAt(st, (uint8_t)toSq) != 0 || (isPawn && ((mv.first ^ toSq) & 7));
+            bool queenPromo = isPawn && (toSq >= 56 || toSq <= 7) && mv.second == toSq;
+            if (!capture && !queenPromo) continue;
+        }
+        GameState s2 = st;
+        MovePiece(s2, mv.first, mv.second);
+        int val = Quiescence(s2, alpha, beta, qply + 1);
+        if (g_searchAborted) return 0;
+        if (white) { if (val > best) best = val; alpha = std::max(alpha, val); }
+        else       { if (val < best) best = val; beta  = std::min(beta,  val); }
+        if (alpha >= beta) break;
+    }
+    return best;
+}
+
 // Minimax with alpha-beta pruning: returns score from White's perspective
 static int Minimax(const GameState &st, int depth, int alpha, int beta) {
     if (SearchTimeUp()) return 0; // out of time: value is discarded by the caller
@@ -92,12 +136,8 @@ static int Minimax(const GameState &st, int depth, int alpha, int beta) {
         if (TTProbe(st, depth, alpha, beta, ttValue, &ttFrom, &ttTo)) return ttValue;
     }
 
-    // Leaf: still detect mate/stalemate, otherwise evaluate
-    if (depth <= 0) {
-        int leaf = HasAnyLegalMove(st) ? EvaluateMaterial(st) : NoMovesScore(st, 0);
-        if (TTEnabled()) TTStore(st, 0, leaf, TT_EXACT, -1, -1);
-        return leaf;
-    }
+    // Leaf: keep searching captures until the position is quiet (also finds mates when in check)
+    if (depth <= 0) return Quiescence(st, alpha, beta);
 
     std::vector<std::pair<int,int>> moves = GenerateAllMoves(st);
     if (moves.empty()) {
