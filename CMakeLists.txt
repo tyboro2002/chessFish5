@@ -76,3 +76,15 @@ target_link_libraries(ChessFish5UCI
 # Let the GUI find the piece images no matter which folder it is started from
 target_compile_definitions(ChessFish5 PRIVATE CHESSFISH_ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets")
 target_compile_definitions(ChessFish5UCI PRIVATE CHESSFISH_ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets")
+
+
+# Elo test against Stockfish: separate headless program, no GUI libraries needed.
+# Settings (Stockfish path, levels, number of games, configurations) are in elotest/settings.hpp.
+add_executable(ChessFishEloTest elotest/EloTest.cpp)
+target_compile_options(ChessFishEloTest PRIVATE
+    $<$<CONFIG:Release>:-O3>
+    $<$<CONFIG:RelWithDebInfo>:-O3>
+    $<$<CONFIG:Release>:-march=native>
+    $<$<CONFIG:RelWithDebInfo>:-march=native>
+)
+target_link_libraries(ChessFishEloTest Threads::Threads)
