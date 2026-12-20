@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstdlib>   // std::abs
 #include <limits>
 #include <utility>
 #include <vector>
@@ -13,6 +14,8 @@
 #include "../moving/General.h"
 #include "Utils.h"
 #include "TranspositionTable.h" // moved TT handling to separate file
+
+static constexpr int NULL_MOVE_R = 2;    // how many plies less deep after a null move
 
 // ---- Search time control ----
 // When g_searchUseDeadline is set, the search checks the clock every 16 nodes and stops as soon
@@ -122,8 +125,22 @@ static int Quiescence(const GameState &st, int alpha, int beta, int qply = 0) {
     return best;
 }
 
+// Null move: the side to move passes, so the opponent gets two moves in a row. Used by
+// null-move pruning in Minimax. Returns a copy; st itself is not changed.
+static GameState MakeNullMove(const GameState& st) {
+    GameState n = st;                               // copy: same pieces, same castling rights
+    n.whiteToMove = !n.whiteToMove;                 // the other side is to move now
+    n.enPassantSquare = 0;                          // after a pass, en passant is no longer possible
+    n.zobristHash = HashGameState(st)               // start from the hash before the pass
+                  ^ ZOBRIST_KEYS.sideToMove         // switch the side-to-move sticker
+                  ^ EpKey(st);                      // remove the old en passant sticker (0 if none)
+    n.positionHistory.clear();                      // a pass is not a real move: earlier positions can't repeat across it
+    n.positionHistory.push_back(n.zobristHash);     // start the history with this position (keeps HashGameState incremental)
+    return n;
+}
+
 // Minimax with alpha-beta pruning: returns score from White's perspective
-static int Minimax(const GameState &st, int depth, int alpha, int beta) {
+static int Minimax(const GameState& st, int depth, int alpha, int beta, bool allowNull = true) {
     if (SearchTimeUp()) return 0; // out of time: value is discarded by the caller
 
     // Draws by rule come first, so a stored table score can never hide them
@@ -138,6 +155,35 @@ static int Minimax(const GameState &st, int depth, int alpha, int beta) {
 
     // Leaf: keep searching captures until the position is quiet (also finds mates when in check)
     if (depth <= 0) return Quiescence(st, alpha, beta);
+
+    // Null-move pruning: if passing is still good enough, a real move will be too
+    // Only when it is safe:
+    //  - not in check (passing while in check is illegal: the king would be captured)
+    //  - the side to move still has a knight, bishop, rook or queen. With only king and pawns,
+    //    zugzwang is common (moving is worse than passing), and then the null move lies.
+    //  - not near mate scores (a cutoff must never return a mate that was not really proven)
+    const Bitboards &nb = st.bitboards;
+    const uint64_t sidePieces = st.whiteToMove
+        ? (nb.whiteKnights | nb.whiteBishops | nb.whiteRooks | nb.whiteQueens)
+        : (nb.blackKnights | nb.blackBishops | nb.blackRooks | nb.blackQueens);
+    if (allowNull && depth >= 3 && sidePieces != 0 && !IsInCheck(st, st.whiteToMove)) {
+        GameState n = MakeNullMove(st);
+        if (st.whiteToMove) {
+            if (std::abs(beta) < MATE_THRESHOLD) {
+                // White passed: is White still >= beta? Narrow window beta - 1, beta; no null move right after this one
+                int val = Minimax(n, depth - 1 - NULL_MOVE_R, beta - 1, beta, false);   // window: only "is it >= beta?" matters
+                if (g_searchAborted) return 0;      // out of time: value is discarded by the caller
+                if (val >= beta) return beta;       // even after passing White is too good: cutoff
+            }
+        } else {
+            if (std::abs(alpha) < MATE_THRESHOLD) {
+                // Black passed: is Black still <= alpha? Narrow window alpha, alpha + 1; no null move right after this one
+                int val = Minimax(n, depth - 1 - NULL_MOVE_R, alpha, alpha + 1, false); // window: only "is it <= alpha?" matters
+                if (g_searchAborted) return 0;      // out of time: value is discarded by the caller
+                if (val <= alpha) return alpha;     // even after passing Black is too good: cutoff
+            }
+        }
+    }
 
     std::vector<std::pair<int,int>> moves = GenerateAllMoves(st);
     if (moves.empty()) {
@@ -258,11 +304,6 @@ static std::pair<int,int> MinimaxChooseMoveIterative(const GameState &st, int ma
 		g_lastCompletedDepth = depth;
 		if (g_searchInfoCallback) g_searchInfoCallback(depth, score, move);
 		if (score > MATE_THRESHOLD || score < -MATE_THRESHOLD) break; // forced mate found
-
-		// Each extra depth takes several times longer than the last one. Don't start a depth
-		// that has no realistic chance of finishing before the deadline.
-		auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(clock::now() - startTime).count();
-		if (elapsed * 3 > timeMillis) break;
 	}
 	g_searchUseDeadline = false;
 	g_searchAborted = false;

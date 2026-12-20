@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <cstring>
 #include <vector>
 #include <unordered_map>
 struct Bitboards {
@@ -17,6 +18,50 @@ struct Bitboards {
     uint64_t blackKing;
 };
 
+// Zobrist keys of the positions since the last pawn move or capture (the only ones that can
+// repeat), used for 3-fold repetition. The last entry is the current position.
+//
+// Works like a std::vector<uint64_t> for everything the engine uses (push_back, back, clear,
+// empty, size, [] and range-for), but the keys live inside GameState itself: copying a GameState
+// copies only the keys in use and never allocates memory. That matters because the search and
+// the move generator copy the position for every move they try.
+struct PositionHistory {
+    // A game can have at most 101 positions since the last pawn move or capture (after 100
+    // half-moves the 50-move rule ends it), so 128 is always enough.
+    static constexpr int CAPACITY = 128;
+
+    PositionHistory() = default;
+    PositionHistory(const PositionHistory &other) : count(other.count) {
+        std::memcpy(keys, other.keys, count * sizeof(uint64_t));
+    }
+    PositionHistory &operator=(const PositionHistory &other) {
+        if (this != &other) {
+            count = other.count;
+            std::memcpy(keys, other.keys, count * sizeof(uint64_t));
+        }
+        return *this;
+    }
+
+    bool empty() const { return count == 0; }
+    int size() const { return count; }
+    void clear() { count = 0; }
+    uint64_t back() const { return keys[count - 1]; }
+    uint64_t operator[](int i) const { return keys[i]; }
+    void push_back(uint64_t key) {
+        if (count == CAPACITY) { // can't happen in a legal game; just keep the newest half
+            std::memmove(keys, keys + CAPACITY / 2, (CAPACITY - CAPACITY / 2) * sizeof(uint64_t));
+            count = CAPACITY - CAPACITY / 2;
+        }
+        keys[count++] = key;
+    }
+    const uint64_t *begin() const { return keys; }
+    const uint64_t *end() const { return keys + count; }
+
+private:
+    int count = 0;
+    uint64_t keys[CAPACITY]; // only the first `count` entries are used (and copied)
+};
+
 struct GameState {
     Bitboards bitboards; // Your piece bitboards
     bool whiteToMove;
@@ -25,9 +70,7 @@ struct GameState {
     uint8_t halfmoveClock;
     uint16_t fullmoveNumber;
     uint64_t zobristHash;   // Optional, for transposition table
-    
-    // 3-fold repetition tracking
-    // Zobrist keys of the positions since the last pawn move or capture (the only ones that can
-    // repeat). The last entry is the current position. Used for 3-fold repetition.
-    std::vector<uint64_t> positionHistory;
+
+    // 3-fold repetition tracking (see PositionHistory above)
+    PositionHistory positionHistory;
 };

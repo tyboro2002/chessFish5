@@ -24,10 +24,12 @@ inline const std::string STOCKFISH_PATH = "/usr/games/stockfish";
 // Stockfish strengths to play against (UCI_Elo). Stockfish accepts 1320..3190.
 // Pick levels around where you expect your engine to be: results are most precise when the
 // engine scores between 25% and 75% against a level.
-inline const std::vector<int> STOCKFISH_ELOS = { 1320, 1500, 1700 };
+inline const std::vector<int> STOCKFISH_ELOS = { 1600, 1900, 2200 };
+//inline const std::vector<int> STOCKFISH_ELOS = { 1320, 1600, 1900 };
 
 // Stockfish's thinking time per move in ms. -1 = the same as the configuration being tested.
-inline constexpr int STOCKFISH_MOVETIME_MS = -1;
+//inline constexpr int STOCKFISH_MOVETIME_MS = -1;
+inline constexpr int STOCKFISH_MOVETIME_MS = 200;   // fixed, so timed and depth configurations meet the same Stockfish
 
 // --- Games ----------------------------------------------------------------------------------
 // Games against EACH Stockfish level, for EACH configuration. Use an even number (colour pairs).
@@ -41,10 +43,52 @@ inline constexpr int MAX_PLIES = 400;
 // Print every finished game (true) or only a summary per Stockfish level (false).
 inline constexpr bool VERBOSE = true;
 
-// Results are appended to this CSV file (one line per configuration), "" = don't write.
-inline const std::string RESULTS_CSV = "elo_results.csv";
-// Every game's moves (UCI notation) are appended here, "" = don't write.
-inline const std::string GAMES_LOG = "elo_games.txt";
+// --- Output files ---------------------------------------------------------------------------
+// One games file and one results file per configuration (and parameter value), in a folder
+// per test named after ENGINE_VERSION and/or PARAM_NAME, e.g.
+//     elotest/results/Isolated-pawn/Depth-3-TT_20_games.txt   (+ Depth-3-TT_20_results.csv)
+// RESULTS_CSV and GAMES_LOG are the end of those names; "" = don't write that file.
+// RESULTS_CSV: one line per configuration with its Elo.
+inline const std::string RESULTS_CSV = "results.csv";
+// GAMES_LOG: every game with its moves (UCI notation): the file to drop into viewer.html.
+inline const std::string GAMES_LOG   = "games.txt";
+
+// Folder for those files. CMake passes elotest/results of this project, so results land there
+// wherever you start ChessFishEloTest from. The folder is created when needed.
+// Set your own path to change it, or "" for the folder the program is started from.
+#ifdef ELOTEST_RESULTS_DIR
+inline const std::string RESULTS_DIR = ELOTEST_RESULTS_DIR;
+#else
+inline const std::string RESULTS_DIR = "";
+#endif
+
+// Stop the test whenever you want (Ctrl+C) and start the same program again later: with
+// RESUME on it reads each configuration's games file, skips what is already played and continues
+// an interrupted configuration at the next game, in the same file. To start a test over, give it
+// a new ENGINE_VERSION (new folder) or delete its folder in elotest/results.
+// Changed your engine? Change ENGINE_VERSION too, or the new games are added to the old results.
+inline constexpr bool RESUME = true;
+
+// Label for the version of your engine being tested. It is written with every game and result
+// line, so elotest/viewer.html can compare versions, even within one results file. Change it
+// whenever you change the engine (e.g. "v1 quiescence", "v2 null-move pruning"). "" = no label.
+inline const std::string ENGINE_VERSION = "v4 null move";   // engine as it is now
+
+// --- Parameter sweep ------------------------------------------------------------------------
+// Runs the whole SUITE once for every value in PARAM_VALUES, to find the best value of one
+// parameter of your engine. Before every game, ApplyParameter(value) puts the value into your
+// engine. Results are labelled "<PARAM_NAME> <value>" (e.g. "Isolated pawn 15"), so viewer.html
+// shows each value as a version and the best value per configuration.
+//   PARAM_NAME = ""  ->  no sweep: SUITE is played once, as before.
+//
+// To make something tunable, turn its constant into a variable in your engine, e.g. in
+// engines/Utils.h:   static int g_isolatedPawnPenalty = 10;   and use it instead of the 10.
+// Then set it here:  inline void ApplyParameter(int v) { g_isolatedPawnPenalty = v; }
+inline const std::string PARAM_NAME = "";
+inline const std::vector<int> PARAM_VALUES = { 0, 10, 20, 40 };   // 10 = the current value
+inline void ApplyParameter(int value) { 
+    //g_isolatedPawnPenalty = value; 
+}
 
 // --- Configurations of YOUR engine to test ---------------------------------------------------
 struct EngineSettings {
@@ -57,13 +101,67 @@ struct EngineSettings {
     int mcIterations = 200; // MonteCarlo only: playouts per move
 };
 
-inline const std::vector<EngineSettings> SUITE = {
-    // name                         type                          depth  ms    TT     book
-    { "Iterative 200ms",            EngineType::MinimaxIterative, 64,    200,  true,  false },
-    { "Iterative 200ms no TT",      EngineType::MinimaxIterative, 64,    200,  false, false },
-    // { "Iterative 1s",            EngineType::MinimaxIterative, 64,   1000,  true,  false },
-    // { "Fixed depth 4",           EngineType::Minimax,           4,    200,  true,  false },
+//inline const std::vector<EngineSettings> SUITE = {
+//    // name            type              depth ms  TT    book
+//    { "Depth 3 TT",    EngineType::Minimax, 3, 0, true,  false },
+//    { "Depth 3 no TT", EngineType::Minimax, 3, 0, false, false },
+//    { "Depth 4 TT",    EngineType::Minimax, 4, 0, true,  false },
+//    { "Depth 4 no TT", EngineType::Minimax, 4, 0, false, false },
+//    { "Depth 5 TT",    EngineType::Minimax, 5, 0, true,  false },
+//    { "Depth 5 no TT", EngineType::Minimax, 5, 0, false, false },
+//    { "Depth 6 TT",    EngineType::Minimax, 6, 0, true,  false },
+//    { "Depth 6 no TT", EngineType::Minimax, 6, 0, false, false },
+//};
+// Two benchmark suites. Both write to the same results folder (one file per configuration),
+// and viewer.html shows them together, so you can run them on different days in any order.
+//
+// WHILE WORKING - fixed depth 1 to 6, each with and without transposition table. These give the
+// same games whether the laptop is busy or not. Roughly 3 h per parameter value, ~12 h for all 4
+// values: spread it over a few working days. (Depth 1-2 may lose nearly every game even against
+// Stockfish 1320; their Elo will then be rough or missing - that is expected.)
+inline const std::vector<EngineSettings> SUITE_DEPTH = {
+    // name                type                          depth  ms   TT     book
+    { "Depth 1 TT",         EngineType::Minimax,           1,     0, true,  false },
+    //{ "Depth 1 no TT",      EngineType::Minimax,           1,     0, false, false },
+    { "Depth 2 TT",         EngineType::Minimax,           2,     0, true,  false },
+    //{ "Depth 2 no TT",      EngineType::Minimax,           2,     0, false, false },
+    { "Depth 3 TT",         EngineType::Minimax,           3,     0, true,  false },
+    //{ "Depth 3 no TT",      EngineType::Minimax,           3,     0, false, false },
+    { "Depth 4 TT",         EngineType::Minimax,           4,     0, true,  false },
+    //{ "Depth 4 no TT",      EngineType::Minimax,           4,     0, false, false },
+    { "Depth 5 TT",         EngineType::Minimax,           5,     0, true,  false },
+    //{ "Depth 5 no TT",      EngineType::Minimax,           5,     0, false, false },
+    { "Depth 6 TT",         EngineType::Minimax,           6,     0, true,  false },
+    //{ "Depth 6 no TT",      EngineType::Minimax,           6,     0, false, false },
 };
+
+// WHEN THE LAPTOP IS FREE - iterative deepening with 0.1 to 3 s per move, each with and without
+// transposition table. Gets weaker when the CPU is busy: run it plugged in, nothing else going on.
+// This one is long: roughly 12 h per parameter value (the 2 s and 3 s configurations take most of
+// it), ~48 h for all 4 values. Stop and continue whenever you like; it picks up where it stopped.
+inline const std::vector<EngineSettings> SUITE_TIMED = {
+    // name             type                          depth  ms    TT     book
+    { "Timed 0.1s TT",    EngineType::MinimaxIterative, 64,   100, true,  false },
+    //{ "Timed 0.1s no TT", EngineType::MinimaxIterative, 64,   100, false, false },
+    { "Timed 0.3s TT",    EngineType::MinimaxIterative, 64,   300, true,  false },
+    //{ "Timed 0.3s no TT", EngineType::MinimaxIterative, 64,   300, false, false },
+    { "Timed 0.5s TT",    EngineType::MinimaxIterative, 64,   500, true,  false },
+    //{ "Timed 0.5s no TT", EngineType::MinimaxIterative, 64,   500, false, false },
+    { "Timed 1s TT",      EngineType::MinimaxIterative, 64,  1000, true,  false },
+    //{ "Timed 1s no TT",   EngineType::MinimaxIterative, 64,  1000, false, false },
+};
+
+// >>> The suite that runs: SUITE_DEPTH while working, SUITE_TIMED when the laptop is free. <<<
+//inline const std::vector<EngineSettings> &SUITE = SUITE_DEPTH;
+inline const std::vector<EngineSettings>& SUITE = SUITE_TIMED;
+
+//inline const std::vector<EngineSettings> SUITE = {
+//    // name                         type                          depth  ms    TT     book
+//    { "Iterative 200ms",            EngineType::MinimaxIterative, 64,    200,  true,  false },
+//    { "Iterative 200ms no TT",      EngineType::MinimaxIterative, 64,    200,  false, false },
+//    // { "Iterative 1s",            EngineType::MinimaxIterative, 64,   1000,  true,  false },
+//    // { "Fixed depth 4",           EngineType::Minimax,           4,    200,  true,  false },
+//};
 
 // --- Openings -------------------------------------------------------------------------------
 // Start lines in UCI notation. Each one is played twice per level (your engine as white, then

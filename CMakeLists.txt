@@ -88,3 +88,7 @@ target_compile_options(ChessFishEloTest PRIVATE
     $<$<CONFIG:RelWithDebInfo>:-march=native>
 )
 target_link_libraries(ChessFishEloTest Threads::Threads)
+
+# Elo test results go to elotest/results in this project (one pair of files per run),
+# wherever ChessFishEloTest is started from. Change RESULTS_DIR in elotest/settings.hpp to override.
+target_compile_definitions(ChessFishEloTest PRIVATE ELOTEST_RESULTS_DIR="${CMAKE_SOURCE_DIR}/elotest/results")

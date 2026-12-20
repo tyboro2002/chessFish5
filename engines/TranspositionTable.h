@@ -47,7 +47,14 @@ static void UseTranspositionTable(bool on) { g_useTranspositionTable = on; }
 static void ClearTranspositionTable() { std::fill(TTTable().begin(), TTTable().end(), TTEntry{}); }
 static bool TTEnabled() { return g_useTranspositionTable; }
 
-static uint64_t HashGameState(const GameState &st) { return ComputeZobrist(st); }
+static uint64_t HashGameState(const GameState &st) { 
+	if (st.positionHistory.empty()) {
+		return ComputeZobrist(st);
+	}
+	else {
+		return st.zobristHash; 
+	}
+}
 
 // Probe the table. If an exact value is available or probe makes alpha>=beta, return true and set outValue.
 // Otherwise, alpha/beta may be tightened and function returns false.

@@ -25,7 +25,18 @@ inline void MovePiece(GameState &state, int fromSq, int toSq, char promo = 0) {
     toSq = MoveToSq(toSq);
 
     // Make sure the position before this move is recorded (start of game / FEN / after reset)
-    if (state.positionHistory.empty()) state.positionHistory.push_back(ComputeZobrist(state));
+    if (state.positionHistory.empty()) {
+        uint64_t start = ComputeZobrist(state);
+        state.zobristHash = start;
+        state.positionHistory.push_back(start);
+    }
+
+    // Incremental Zobrist: start from the hash of the position before the move ...
+    uint64_t h = state.zobristHash;
+    // ... and take off the parts that may change: castling rights and en passant
+    h ^= ZOBRIST_KEYS.castling[state.castlingRights & 15];
+    h ^= EpKey(state);
+
     uint64_t fromMask = 1ULL << fromSq;
     uint64_t toMask = 1ULL << toSq;
 
@@ -87,10 +98,20 @@ inline void MovePiece(GameState &state, int fromSq, int toSq, char promo = 0) {
 moved:
     // Clear destination bit from all other bitboards except the moved one
     uint64_t clearMask = ~toMask;
-    uint64_t *allBBs[] = { &bb.whitePawns, &bb.whiteKnights, &bb.whiteBishops, &bb.whiteRooks, &bb.whiteQueens, &bb.whiteKing,
-                           &bb.blackPawns, &bb.blackKnights, &bb.blackBishops, &bb.blackRooks, &bb.blackQueens, &bb.blackKing };
-    for (auto p : allBBs) {
-        if (p != movedBB) *p &= clearMask;
+    // i is the Zobrist piece number (Z_WHITE_PAWN ... Z_BLACK_KING); ZOBRIST_BITBOARD in Zobrist.h
+    // gives its bitboard, so this loop always uses the same order as ComputeZobrist.
+    for (int i = 0; i < 12; ++i) {
+        uint64_t* p = &(bb.*ZOBRIST_BITBOARD[i]);
+        if (p == movedBB) {
+            // the piece that moves: sticker off fromSq, sticker on toSq
+            h ^= ZOBRIST_KEYS.piece[i][fromSq];
+            h ^= ZOBRIST_KEYS.piece[i][toSq];
+            continue;   // it is the piece that just moved here: not captured, don't clear it
+        }
+        if (*p & toMask) {            // a piece of this type is still on toSq -> it is being captured
+            h ^= ZOBRIST_KEYS.piece[i][toSq];
+        }
+        *p &= clearMask;              // remove it from the board (what the old loop did)
     }
 
     // Handle en-passant capture: if a pawn moved to the old en-passant target square
@@ -102,11 +123,13 @@ moved:
                 uint64_t capMask = 1ULL << capturedSq;
                 bb.blackPawns &= ~capMask;
                 capture = true;
+                h ^= ZOBRIST_KEYS.piece[Z_BLACK_PAWN][capturedSq];
             } else {
                 int capturedSq = toSq + 8;
                 uint64_t capMask = 1ULL << capturedSq;
                 bb.whitePawns &= ~capMask;
                 capture = true;
+                h ^= ZOBRIST_KEYS.piece[Z_WHITE_PAWN][capturedSq];
             }
         }
     }
@@ -116,11 +139,24 @@ moved:
         bool white = (bb.whitePawns & toMask) != 0;
         uint64_t &pawns = white ? bb.whitePawns : bb.blackPawns;
         pawns &= ~toMask;
+        h ^= ZOBRIST_KEYS.piece[white ? Z_WHITE_PAWN : Z_BLACK_PAWN ][toSq];
         switch (std::tolower((unsigned char)promo)) {
-            case 'r': (white ? bb.whiteRooks   : bb.blackRooks)   |= toMask; break;
-            case 'b': (white ? bb.whiteBishops : bb.blackBishops) |= toMask; break;
-            case 'n': (white ? bb.whiteKnights : bb.blackKnights) |= toMask; break;
-            default:  (white ? bb.whiteQueens  : bb.blackQueens)  |= toMask; break;
+            case 'r': 
+                (white ? bb.whiteRooks   : bb.blackRooks)   |= toMask;
+                h ^= ZOBRIST_KEYS.piece[white ? Z_WHITE_ROOK : Z_BLACK_ROOK][toSq];
+                break;
+            case 'b': 
+                (white ? bb.whiteBishops : bb.blackBishops) |= toMask; 
+                h ^= ZOBRIST_KEYS.piece[white ? Z_WHITE_BISHOP : Z_BLACK_BISHOP][toSq];
+                break;
+            case 'n': 
+                (white ? bb.whiteKnights : bb.blackKnights) |= toMask; 
+                h ^= ZOBRIST_KEYS.piece[white ? Z_WHITE_KNIGHT : Z_BLACK_KNIGHT][toSq];
+                break;
+            default:  
+                (white ? bb.whiteQueens  : bb.blackQueens)  |= toMask; 
+                h ^= ZOBRIST_KEYS.piece[white ? Z_WHITE_QUEEN : Z_BLACK_QUEEN][toSq];
+                break;
         }
     }
 
@@ -156,10 +192,14 @@ moved:
             // white kingside: move rook h1 (7) to f1 (5)
             bb.whiteRooks &= ~(1ULL << 7);
             bb.whiteRooks |= (1ULL << 5);
+            h ^= ZOBRIST_KEYS.piece[Z_WHITE_ROOK][7];
+            h ^= ZOBRIST_KEYS.piece[Z_WHITE_ROOK][5];
         } else if (fromSq == 4 && toSq == 2) {
             // white queenside: move rook a1 (0) to d1 (3)
             bb.whiteRooks &= ~(1ULL << 0);
             bb.whiteRooks |= (1ULL << 3);
+            h ^= ZOBRIST_KEYS.piece[Z_WHITE_ROOK][0];
+            h ^= ZOBRIST_KEYS.piece[Z_WHITE_ROOK][3];
         }
     }
     if (fromWasBlackKing) {
@@ -168,10 +208,14 @@ moved:
             // black kingside: h8 (63) -> f8 (61)
             bb.blackRooks &= ~(1ULL << 63);
             bb.blackRooks |= (1ULL << 61);
+            h ^= ZOBRIST_KEYS.piece[Z_BLACK_ROOK][63];
+            h ^= ZOBRIST_KEYS.piece[Z_BLACK_ROOK][61];
         } else if (fromSq == 60 && toSq == 58) {
             // black queenside: a8 (56) -> d8 (59)
             bb.blackRooks &= ~(1ULL << 56);
             bb.blackRooks |= (1ULL << 59);
+            h ^= ZOBRIST_KEYS.piece[Z_BLACK_ROOK][56];
+            h ^= ZOBRIST_KEYS.piece[Z_BLACK_ROOK][59];
         }
     }
 
@@ -196,11 +240,14 @@ moved:
     // Toggle side to move; increment fullmove after black just moved (i.e., when it becomes white to move)
     state.whiteToMove = !state.whiteToMove;
     if (state.whiteToMove) state.fullmoveNumber += 1;
+    // Incremental Zobrist: put back the parts we took off at the start, now with the new values
+    h ^= ZOBRIST_KEYS.sideToMove;                            // the other side is to move now
+    h ^= ZOBRIST_KEYS.castling[state.castlingRights & 15];   // put back the new castling rights
+    h ^= EpKey(state);                                       // put back the new en passant square (0 if none)
     
     // Track positions for 3-fold repetition. A pawn move or capture can never be undone, so
     // positions before it can't repeat: start a fresh history there.
-    uint64_t posHash = ComputeZobrist(state);
-    state.zobristHash = posHash;
+    state.zobristHash = h;
     if (wasPawn || capture) state.positionHistory.clear();
-    state.positionHistory.push_back(posHash);
+    state.positionHistory.push_back(h);
 }

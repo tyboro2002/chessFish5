@@ -6,6 +6,8 @@
 #include <algorithm>
 #include "../Board.h"
 
+//static int g_isolatedPawnPenalty = 10;
+
 static inline int EvaluateMaterial(const GameState &st) {
     const Bitboards &bb = st.bitboards;
     int score = 0;

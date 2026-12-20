@@ -7,3 +7,4 @@ lichess_bot.service
 run_docker.sh
 .vs
 out/
+elotest/results

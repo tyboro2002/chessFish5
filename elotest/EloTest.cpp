@@ -5,6 +5,7 @@
 // separate process. Your own move generator referees the games, and every Stockfish move is
 // checked against it, so a disagreement between the two shows up as an error.
 #include <cmath>
+#include <cctype>
 #include <cstdio>
 #include <ctime>
 #include <fstream>
@@ -14,6 +15,9 @@
 #include <vector>
 #include <algorithm>
 #include <chrono>
+#include <filesystem>
+#include <regex>
+#include <map>
 
 #include "../Board.h"
 #include "../engines/General.h"
@@ -180,6 +184,56 @@ static GameRecord PlayGame(UciProcess &sf, const EngineSettings &cfg, int sfMove
     }
 }
 
+// ---------------------------------------------------------------- output files and resume
+// One games file and one results file per configuration (and parameter value), in a folder per
+// test:  RESULTS_DIR/<ENGINE_VERSION and/or PARAM_NAME>/<configuration>[_<value>]_<GAMES_LOG>.
+// No dates in the names: stopping and starting the test again continues in the same files.
+static std::string FileSafe(std::string s) {
+    for (char &c : s) if (!std::isalnum((unsigned char)c) && c != '-' && c != '_') c = (c == ' ' || c == ',' || c == '.') ? '-' : '_';
+    std::string out; for (char c : s) if (!(c == '-' && !out.empty() && out.back() == '-')) out += c;
+    while (!out.empty() && (out.back() == '-' || out.back() == '_')) out.pop_back();
+    return out;
+}
+static bool IsSweep() { return !PARAM_NAME.empty() && !PARAM_VALUES.empty(); }
+static std::filesystem::path TestFolder() {
+    std::string name = ENGINE_VERSION;
+    if (IsSweep()) name += (name.empty() ? "" : " ") + PARAM_NAME;
+    std::filesystem::path dir = RESULTS_DIR.empty() ? std::filesystem::path(".") : std::filesystem::path(RESULTS_DIR);
+    name = FileSafe(name);
+    return name.empty() ? dir : dir / name;
+}
+static std::string RunFile(const std::string &cfgName, bool sweep, int value, const std::string &ending) {
+    if (ending.empty()) return "";
+    std::filesystem::path dir = TestFolder();
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    if (ec) { std::cerr << "Could not create \"" << dir.string() << "\" (" << ec.message() << ").\n"; return ""; }
+    return (dir / (FileSafe(cfgName) + (sweep ? "_" + std::to_string(value) : "") + "_" + ending)).string();
+}
+
+// Games already in a configuration's games file, per Stockfish level, so a restarted test can
+// skip what is done and continue an interrupted level at the next game.
+struct PreviousGames { int games = 0, wins = 0, draws = 0, losses = 0; };
+static std::map<int, PreviousGames> CountGames(const std::string &file, const std::string &cfgName) {
+    std::map<int, PreviousGames> out;
+    if (file.empty()) return out;
+    std::ifstream in(file);
+    const std::regex header(R"(\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\] (.+?) vs Stockfish (\d+) \| (ChessFish5 - Stockfish|Stockfish - ChessFish5) \| (1-0|0-1|1/2-1/2) \(.*)");
+    std::string line;
+    while (std::getline(in, line)) {
+        size_t at = line.rfind("] "), open = at == std::string::npos ? std::string::npos : line.rfind('[', at);
+        if (open == std::string::npos) continue;            // (a stopped run can glue a header to the previous line)
+        std::smatch m; std::string h = line.substr(open);
+        if (!std::regex_match(h, m, header) || m[1].str() != cfgName) continue;
+        PreviousGames &p = out[std::stoi(m[2].str())];
+        bool engineWhite = m[3].str() == "ChessFish5 - Stockfish";
+        const std::string res = m[4].str();
+        ++p.games;
+        if (res == "1/2-1/2") ++p.draws; else if ((res == "1-0") == engineWhite) ++p.wins; else ++p.losses;
+    }
+    return out;
+}
+
 // ---------------------------------------------------------------- main
 static std::string Now() {
     std::time_t t = std::time(nullptr);
@@ -189,7 +243,8 @@ static std::string Now() {
 }
 
 int main() {
-    std::cout << "ChessFish5 Elo test vs Stockfish (" << STOCKFISH_PATH << ")\n";
+    std::cout << "ChessFish5 Elo test vs Stockfish (" << STOCKFISH_PATH << ")"
+              << (ENGINE_VERSION.empty() ? std::string() : ", engine version \"" + ENGINE_VERSION + "\"") << "\n";
     if (GAMES_PER_LEVEL % 2) std::cout << "Note: GAMES_PER_LEVEL is odd; the last opening is only played with one colour.\n";
 
     UciProcess sf(STOCKFISH_PATH);
@@ -202,29 +257,65 @@ int main() {
     sf.send("setoption name Hash value 16");
     sf.send("setoption name UCI_LimitStrength value true");
 
-    std::ofstream gamesLog;
-    if (!GAMES_LOG.empty()) gamesLog.open(GAMES_LOG, std::ios::app);
+    std::cout << "Results folder: " << TestFolder().string() << "\n";
+    // Parameter sweep: every configuration of SUITE is played once for each value in PARAM_VALUES
+    // (all values of one configuration after each other, so the first curves are ready early).
+    struct Run { size_t cfg; bool sweep; int value; std::string label; };
+    std::vector<Run> runs;
+    const bool sweep = IsSweep();
+    for (size_t c = 0; c < SUITE.size(); ++c) {
+        if (!sweep) { runs.push_back({c, false, 0, ENGINE_VERSION}); continue; }
+        for (int v : PARAM_VALUES)
+            runs.push_back({c, true, v, (ENGINE_VERSION.empty() ? std::string() : ENGINE_VERSION + ", ") + PARAM_NAME + " " + std::to_string(v)});
+    }
+    if (sweep) std::cout << "Parameter sweep: " << PARAM_NAME << " = " << [&] { std::string s; for (int v : PARAM_VALUES) s += (s.empty() ? "" : ", ") + std::to_string(v); return s; }()
+                         << " (" << runs.size() << " runs of " << STOCKFISH_ELOS.size() * GAMES_PER_LEVEL << " games)\n";
 
-    struct Summary { std::string name; std::vector<LevelResult> levels; bool ok; double elo, err; double depth; };
+    struct Summary { std::string name, label; bool sweep; int value; std::vector<LevelResult> levels; bool ok; double elo, err; double depth; };
     std::vector<Summary> summaries;
     auto t0 = std::chrono::steady_clock::now();
 
-    for (size_t c = 0; c < SUITE.size(); ++c) {
-        const EngineSettings &cfg = SUITE[c];
+    for (size_t ri = 0; ri < runs.size(); ++ri) {
+        const Run &run = runs[ri];
+        const EngineSettings &cfg = SUITE[run.cfg];
+        if (run.sweep) ApplyParameter(run.value);
         int sfTime = STOCKFISH_MOVETIME_MS > 0 ? STOCKFISH_MOVETIME_MS : std::max(10, cfg.moveTimeMs);
-        std::cout << "\n=== [" << c + 1 << "/" << SUITE.size() << "] " << cfg.name << "  (" << EngineTypeToString(cfg.type)
-                  << ", depth " << cfg.maxDepth << ", " << cfg.moveTimeMs << " ms, TT " << (cfg.useTT ? "on" : "off")
+        std::cout << "\n=== [" << ri + 1 << "/" << runs.size() << "] " << cfg.name << (run.sweep ? "  [" + run.label + "]" : std::string())
+                  << "  (" << EngineTypeToString(cfg.type) << ", depth " << cfg.maxDepth << ", " << cfg.moveTimeMs << " ms, TT " << (cfg.useTT ? "on" : "off")
                   << ", book " << (cfg.useBook ? "on" : "off") << "; Stockfish " << sfTime << " ms/move)\n";
-        Summary sum{cfg.name, {}, false, 0, 0, 0};
+        Summary sum{cfg.name, run.label, run.sweep, run.value, {}, false, 0, 0, 0};
         double depthTotal = 0; int depthGames = 0;
+        const std::string gamesPath = RunFile(cfg.name, run.sweep, run.value, GAMES_LOG);
+        const std::string csvPath = RunFile(cfg.name, run.sweep, run.value, RESULTS_CSV);
+        const std::map<int, PreviousGames> previous = RESUME ? CountGames(gamesPath, cfg.name) : std::map<int, PreviousGames>{};
+        std::ofstream gamesLog;   // opened when the first new game is written
+        bool playedHere = false;
 
         for (int sfElo : STOCKFISH_ELOS) {
             sf.send("setoption name UCI_Elo value " + std::to_string(sfElo));
             LevelResult lr; lr.sfElo = sfElo;
-            for (int g = 0; g < GAMES_PER_LEVEL; ++g) {
+            int firstGame = 0;
+            if (auto it = previous.find(sfElo); it != previous.end()) {
+                const PreviousGames &p = it->second;
+                lr.wins = p.wins; lr.draws = p.draws; lr.losses = p.losses;
+                firstGame = std::min(p.games, GAMES_PER_LEVEL);
+                if (firstGame >= GAMES_PER_LEVEL) {
+                    std::printf("  vs SF %4d  already played: +%d =%d -%d\n", sfElo, lr.wins, lr.draws, lr.losses);
+                    sum.levels.push_back(lr);
+                    continue;
+                }
+                std::printf("  vs SF %4d  continuing at game %d (+%d =%d -%d so far)\n", sfElo, firstGame + 1, lr.wins, lr.draws, lr.losses);
+            }
+            for (int g = firstGame; g < GAMES_PER_LEVEL; ++g) {
                 const std::string &opening = OPENINGS.empty() ? std::string() : OPENINGS[(g / 2) % OPENINGS.size()];
                 bool engineWhite = (g % 2 == 0);
+                if (run.sweep) ApplyParameter(run.value); // set again before every game, in case anything reset it
                 GameRecord r = PlayGame(sf, cfg, sfTime, opening, engineWhite);
+                playedHere = true;
+                if (!gamesLog.is_open() && !gamesPath.empty()) {
+                    gamesLog.open(gamesPath, std::ios::app);
+                    if (!gamesLog) std::cerr << "Could not open " << gamesPath << " for writing.\n";
+                }
                 if (r.outcome == Outcome::EngineWin) ++lr.wins; else if (r.outcome == Outcome::Draw) ++lr.draws; else ++lr.losses;
                 if (r.avgDepth > 0) { depthTotal += r.avgDepth; ++depthGames; }
 
@@ -235,11 +326,12 @@ int main() {
                                 (r.plies + 1) / 2, r.avgDepth, lr.wins, lr.draws, lr.losses);
                     std::fflush(stdout);
                 }
-                if (gamesLog) {
+                if (gamesLog.is_open()) {
                     gamesLog << "[" << Now() << "] " << cfg.name << " vs Stockfish " << sfElo << " | "
-                             << (engineWhite ? "ChessFish5 - Stockfish" : "Stockfish - ChessFish5") << " | " << res << " (" << r.reason << ")\n";
+                             << (engineWhite ? "ChessFish5 - Stockfish" : "Stockfish - ChessFish5") << " | " << res << " (" << r.reason << ")"
+                             << (run.label.empty() ? std::string() : " | version: " + run.label) << "\n";
                     for (auto &m : r.moves) gamesLog << m << ' ';
-                    gamesLog << "\n\n";
+                    gamesLog << "\n\n" << std::flush; // write now, so a stopped run keeps every finished game
                 }
             }
             int n = lr.wins + lr.draws + lr.losses;
@@ -254,32 +346,42 @@ int main() {
                          sum.levels.empty() || sum.levels[0].wins == 0 ? "weaker" : "stronger");
         summaries.push_back(sum);
 
-        if (!RESULTS_CSV.empty()) {
-            std::ifstream exists(RESULTS_CSV);
+        if (!playedHere) std::printf("  (already complete: nothing new played)\n");
+        if (!csvPath.empty() && playedHere) {
+            std::ifstream exists(csvPath);
             bool header = !exists.good();
             exists.close();
-            std::ofstream csv(RESULTS_CSV, std::ios::app);
-            if (header) csv << "time,name,engine,max_depth,move_ms,tt,book,stockfish_levels,games,wins,draws,losses,elo,elo_low95,elo_high95,avg_depth\n";
+            std::ofstream csv(csvPath, std::ios::app);
+            if (header) csv << "time,name,engine,max_depth,move_ms,tt,book,stockfish_levels,games,wins,draws,losses,elo,elo_low95,elo_high95,avg_depth,version\n";
             int w = 0, d = 0, l = 0; std::string lv;
             for (auto &x : sum.levels) { w += x.wins; d += x.draws; l += x.losses; lv += (lv.empty() ? "" : " ") + std::to_string(x.sfElo); }
             csv << Now() << ",\"" << cfg.name << "\"," << EngineTypeToString(cfg.type) << ',' << cfg.maxDepth << ',' << cfg.moveTimeMs << ','
                 << cfg.useTT << ',' << cfg.useBook << ",\"" << lv << "\"," << (w + d + l) << ',' << w << ',' << d << ',' << l << ',';
             if (sum.ok) csv << (long)std::lround(sum.elo) << ',' << (long)std::lround(sum.elo - sum.err) << ',' << (long)std::lround(sum.elo + sum.err);
             else csv << ",,";
-            csv << ',' << sum.depth << "\n";
+            csv << ',' << sum.depth << ",\"" << run.label << "\"\n"; // version: last column
         }
     }
+    if (sweep) ApplyParameter(PARAM_VALUES.front()); // leave the engine in a defined state
 
     double mins = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() / 60.0;
     std::printf("\n================ Summary (%.1f min) ================\n", mins);
-    std::printf("%-28s %8s %16s %7s %9s\n", "Configuration", "Elo", "95% range", "Games", "Depth");
+    std::printf("%-28s %-22s %8s %16s %7s %9s\n", "Configuration", sweep ? PARAM_NAME.c_str() : "", "Elo", "95% range", "Games", "Depth");
     for (auto &s : summaries) {
         int n = 0; for (auto &l : s.levels) n += l.wins + l.draws + l.losses;
-        if (s.ok) std::printf("%-28s %8.0f %7.0f to %5.0f %7d %9.1f\n", s.name.c_str(), s.elo, s.elo - s.err, s.elo + s.err, n, s.depth);
-        else std::printf("%-28s %8s %16s %7d %9.1f\n", s.name.c_str(), "n/a", "", n, s.depth);
+        std::string val = s.sweep ? std::to_string(s.value) : std::string();
+        if (s.ok) std::printf("%-28s %-22s %8.0f %7.0f to %5.0f %7d %9.1f\n", s.name.c_str(), val.c_str(), s.elo, s.elo - s.err, s.elo + s.err, n, s.depth);
+        else std::printf("%-28s %-22s %8s %16s %7d %9.1f\n", s.name.c_str(), val.c_str(), "n/a", "", n, s.depth);
     }
-    if (!RESULTS_CSV.empty()) std::printf("\nResults appended to %s", RESULTS_CSV.c_str());
-    if (!GAMES_LOG.empty()) std::printf(", games to %s", GAMES_LOG.c_str());
-    std::printf("\n");
+    if (sweep) { // best value per configuration (highest estimate; see viewer.html for how sure that is)
+        std::printf("\nBest %s per configuration (open viewer.html for error bars and a fitted curve):\n", PARAM_NAME.c_str());
+        for (auto &cfg : SUITE) {
+            const Summary *best = nullptr;
+            for (auto &s : summaries) if (s.name == cfg.name && s.ok && (!best || s.elo > best->elo)) best = &s;
+            if (best) std::printf("  %-28s %d  (Elo %.0f +-%.0f)\n", cfg.name.c_str(), best->value, best->elo, best->err);
+        }
+    }
+    std::printf("\nResults are in %s (one games and one results file per configuration).\n"
+                "Open elotest/viewer.html and drop that folder's files in to see them.\n", TestFolder().string().c_str());
     return 0;
 }
