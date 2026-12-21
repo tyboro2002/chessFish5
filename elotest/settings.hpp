@@ -35,7 +35,7 @@ inline constexpr int STOCKFISH_MOVETIME_MS = 200;   // fixed, so timed and depth
 // Games against EACH Stockfish level, for EACH configuration. Use an even number (colour pairs).
 // Rough precision of the final estimate (95%): 30 games/level x 3 levels ~ +-70 Elo,
 // 100 games/level x 3 levels ~ +-40 Elo.
-inline constexpr int GAMES_PER_LEVEL = 20;
+inline constexpr int GAMES_PER_LEVEL = 20; 
 
 // A game that reaches this many half-moves is scored as a draw.
 inline constexpr int MAX_PLIES = 400;
@@ -72,7 +72,7 @@ inline constexpr bool RESUME = true;
 // Label for the version of your engine being tested. It is written with every game and result
 // line, so elotest/viewer.html can compare versions, even within one results file. Change it
 // whenever you change the engine (e.g. "v1 quiescence", "v2 null-move pruning"). "" = no label.
-inline const std::string ENGINE_VERSION = "v4 null move";   // engine as it is now
+inline const std::string ENGINE_VERSION = "v6 PeSTO";   // engine as it is now
 
 // --- Parameter sweep ------------------------------------------------------------------------
 // Runs the whole SUITE once for every value in PARAM_VALUES, to find the best value of one

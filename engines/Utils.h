@@ -5,26 +5,45 @@
 #include <cstdlib>
 #include <algorithm>
 #include "../Board.h"
+#include "PeSTO.h"   // piece-square tables (PESTO_MG_TABLE, PESTO_EG_TABLE, ...)
 
 //static int g_isolatedPawnPenalty = 10;
 
 static inline int EvaluateMaterial(const GameState &st) {
     const Bitboards &bb = st.bitboards;
     int score = 0;
+
+    // PeSTO: middlegame score, endgame score and game phase, added up over all pieces
+    int mg = 0, eg = 0, phase = 0;
+    auto addPieces = [&](uint64_t pieces, int piece, bool white) {
+        while (pieces) {
+            int sq = __builtin_ctzll(pieces);   // square of the lowest piece
+            pieces &= pieces - 1;               // remove that piece
+            int s = white ? sq : (sq ^ 56);     // tables are from White's side: mirror the square for Black
+            int sign = white ? 1 : -1;
+            mg += sign * (PESTO_MG_VALUE[piece] + PESTO_MG_TABLE[piece][s]);   // middlegame: material + square bonus
+            eg += sign * (PESTO_EG_VALUE[piece] + PESTO_EG_TABLE[piece][s]);   // endgame: material + square bonus
+            phase += PESTO_PHASE_INC[piece];                                    // how much "middlegame" this piece adds
+        }
+    };
+
+    addPieces(bb.whitePawns, PESTO_PAWN, true);
+    addPieces(bb.whiteKnights, PESTO_KNIGHT, true);
+    addPieces(bb.whiteBishops, PESTO_BISHOP, true);
+    addPieces(bb.whiteRooks, PESTO_ROOK, true);
+    addPieces(bb.whiteQueens, PESTO_QUEEN, true);
+    addPieces(bb.whiteKing, PESTO_KING, true);
+    addPieces(bb.blackPawns, PESTO_PAWN, false);
+    addPieces(bb.blackKnights, PESTO_KNIGHT, false);
+    addPieces(bb.blackBishops, PESTO_BISHOP, false);
+    addPieces(bb.blackRooks, PESTO_ROOK, false);
+    addPieces(bb.blackQueens, PESTO_QUEEN, false);
+    addPieces(bb.blackKing, PESTO_KING, false);
+
+    phase = std::min(phase, PESTO_PHASE_MAX);   // an extra queen after promotion must not push it above 24
+    score += (mg * phase + eg * (PESTO_PHASE_MAX - phase)) / PESTO_PHASE_MAX;
+
     auto popcount = [](uint64_t x){ return __builtin_popcountll(x); };
-
-    // Material evaluation
-    score += 100 * (int)popcount(bb.whitePawns);
-    score += 320 * (int)popcount(bb.whiteKnights);
-    score += 330 * (int)popcount(bb.whiteBishops);
-    score += 500 * (int)popcount(bb.whiteRooks);
-    score += 900 * (int)popcount(bb.whiteQueens);
-
-    score -= 100 * (int)popcount(bb.blackPawns);
-    score -= 320 * (int)popcount(bb.blackKnights);
-    score -= 330 * (int)popcount(bb.blackBishops);
-    score -= 500 * (int)popcount(bb.blackRooks);
-    score -= 900 * (int)popcount(bb.blackQueens);
 
     // Positional evaluation
     auto countIsolatedPawns = [](uint64_t pawns) -> int {
@@ -43,15 +62,6 @@ static inline int EvaluateMaterial(const GameState &st) {
     // Penalize isolated pawns
     score -= 10 * countIsolatedPawns(bb.whitePawns);
     score += 10 * countIsolatedPawns(bb.blackPawns);
-
-    // Bonus for piece activity (central control)
-    auto countCentralControl = [](uint64_t pieces) -> int {
-        uint64_t centerMask = 0x0000001818000000ULL; // d4, e4, d5, e5
-        return __builtin_popcountll(pieces & centerMask);
-    };
-
-    score += 5 * countCentralControl(bb.whiteKnights | bb.whiteBishops | bb.whiteRooks | bb.whiteQueens);
-    score -= 5 * countCentralControl(bb.blackKnights | bb.blackBishops | bb.blackRooks | bb.blackQueens);
 
     // King safety (penalize exposed kings)
     auto countKingExposure = [](uint64_t king, uint64_t pawns) -> int {
