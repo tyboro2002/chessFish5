@@ -16,6 +16,10 @@
 #include "TranspositionTable.h" // moved TT handling to separate file
 
 static constexpr int NULL_MOVE_R = 2;    // how many plies less deep after a null move
+static constexpr int LMR_MIN_DEPTH = 3;   // only reduce when at least this much depth is left
+static constexpr int LMR_FULL_MOVES = 5;   // the first moves in the ordering are never reduced
+static constexpr int LMR_R = 1;   // how many plies less deep for a reduced move
+static constexpr int LMR_HISTORY_LIMIT = 0; // moves with a higher history score are not reduced
 
 // ---- Search time control ----
 // When g_searchUseDeadline is set, the search checks the clock every 16 nodes and stops as soon
@@ -201,18 +205,49 @@ static int Minimax(const GameState& st, int depth, int alpha, int beta, bool all
     int best = maximizing ? std::numeric_limits<int>::min() / 2 : std::numeric_limits<int>::max() / 2;
     int bestFrom = -1, bestTo = -1;
 
+    const bool inCheck = IsInCheck(st, st.whiteToMove);
+    int moveIndex = 0;   // which move in the ordered list this is (0 = the first)
+
     for (const auto &mv : moves) {
         GameState s2 = st;
         MovePiece(s2, mv.first, mv.second);
-        int val = Minimax(s2, depth - 1, alpha, beta);
+
+        const int toSq = MoveToSq(mv.second);
+        const bool isCapture = (occ >> toSq) & 1ULL;
+        const bool canReduce = depth >= LMR_MIN_DEPTH 
+                            && moveIndex >= LMR_FULL_MOVES 
+                            && !inCheck
+                            && !isCapture 
+                            && !(((st.whiteToMove ? st.bitboards.whitePawns : st.bitboards.blackPawns) >> mv.first) & 1ULL) // not a pawn move
+                            && !IsKillerMove(depth, mv.first, toSq)
+                            && GetHistoryScore(mv.first, toSq) <= LMR_HISTORY_LIMIT   // moves that caused cutoffs before: don't reduce
+                            && !IsInCheck(s2, s2.whiteToMove); // after the move the opponent is to move: are they in check?
+        ++moveIndex;
+
+        int val;
+        if (canReduce) {
+            if (maximizing) {
+                // White comes here
+                val = Minimax(s2, depth - 1 - LMR_R, alpha, alpha + 1);
+                if (val > alpha) val = Minimax(s2, depth - 1, alpha, beta);
+            }
+            else {
+                // Black comes here
+                val = Minimax(s2, depth - 1 - LMR_R, beta - 1, beta);
+                if (val < beta) val = Minimax(s2, depth - 1, alpha, beta);
+            }
+        }
+        else {
+            val = Minimax(s2, depth - 1, alpha, beta);   // normal search
+        }
+
         if (g_searchAborted) return 0; // don't store half-searched results
 
         if (maximizing ? (val > best) : (val < best)) { best = val; bestFrom = mv.first; bestTo = mv.second; }
         if (maximizing) alpha = std::max(alpha, best); else beta = std::min(beta, best);
         if (alpha >= beta) {
             // Cutoff. Remember quiet moves that caused it for move ordering.
-            int toSq = MoveToSq(mv.second);
-            if (!((occ >> toSq) & 1ULL)) {
+            if (!isCapture) {
                 UpdateKillerMove(depth, mv.first, toSq);
                 UpdateHistoryScore(mv.first, toSq, depth);
             }
