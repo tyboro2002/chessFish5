@@ -24,7 +24,7 @@ inline const std::string STOCKFISH_PATH = "/usr/games/stockfish";
 // Stockfish strengths to play against (UCI_Elo). Stockfish accepts 1320..3190.
 // Pick levels around where you expect your engine to be: results are most precise when the
 // engine scores between 25% and 75% against a level.
-inline const std::vector<int> STOCKFISH_ELOS = { 1600, 1900, 2200 };
+inline const std::vector<int> STOCKFISH_ELOS = { 1600, 1900, 2200, 2500, 2800 };
 //inline const std::vector<int> STOCKFISH_ELOS = { 1320, 1600, 1900 };
 
 // Stockfish's thinking time per move in ms. -1 = the same as the configuration being tested.
@@ -72,7 +72,7 @@ inline constexpr bool RESUME = true;
 // Label for the version of your engine being tested. It is written with every game and result
 // line, so elotest/viewer.html can compare versions, even within one results file. Change it
 // whenever you change the engine (e.g. "v1 quiescence", "v2 null-move pruning"). "" = no label.
-inline const std::string ENGINE_VERSION = "v6 PeSTO";   // engine as it is now
+inline const std::string ENGINE_VERSION = "v7 speed";   // engine as it is now
 
 // --- Parameter sweep ------------------------------------------------------------------------
 // Runs the whole SUITE once for every value in PARAM_VALUES, to find the best value of one

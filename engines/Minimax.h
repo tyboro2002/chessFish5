@@ -61,9 +61,12 @@ static inline void OrderMoves(const GameState &st, int depth, std::vector<std::p
                               int ttFrom, int ttTo) {
     const Bitboards &bb = st.bitboards;
     uint64_t pawns = bb.whitePawns | bb.blackPawns;
-    std::vector<std::pair<int, std::pair<int,int>>> scored;
-    scored.reserve(moves.size());
-    for (const auto &m : moves) {
+    // Scores in a fixed array on the stack, at the same index as their move (a position has at most
+    // 218 legal moves). No heap allocation, unlike a std::vector.
+    int scores[256];
+    const size_t n = std::min<size_t>(moves.size(), 256);
+    for (size_t i = 0; i < n; ++i) {
+        const auto &m = moves[i];
         int from = m.first, to = m.second, toSq = MoveToSq(to);
         bool isPawn = (pawns >> from) & 1ULL;
         int victim = PieceValueAt(st, (uint8_t)toSq);
@@ -75,10 +78,23 @@ static inline void OrderMoves(const GameState &st, int depth, std::vector<std::p
         else if (isPawn && (toSq >= 56 || toSq <= 7)) score = 900000; // queen promotion
         else if (IsKillerMove(depth, from, toSq)) score = 800000;
         else score = std::min(GetHistoryScore(from, toSq), 700000);
-        scored.push_back({score, m});
+        scores[i] = score;
     }
-    std::stable_sort(scored.begin(), scored.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
-    for (size_t k = 0; k < moves.size(); ++k) moves[k] = scored[k].second;
+    // Insertion sort, highest score first: take each move and shift it left past every move with a
+    // LOWER score. Moves with equal scores keep their order (stable, like std::stable_sort), so the
+    // search stays exactly the same. Fast for the short lists of a chess position.
+    for (size_t i = 1; i < n; ++i) {
+        const int sc = scores[i];
+        const auto mv = moves[i];
+        size_t j = i;
+        while (j > 0 && scores[j - 1] < sc) {   // '<' and not '<=': equal scores are not passed
+            scores[j] = scores[j - 1];
+            moves[j] = moves[j - 1];
+            --j;
+        }
+        scores[j] = sc;
+        moves[j] = mv;
+    }
 }
 
 // ---- Quiescence search ----

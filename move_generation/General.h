@@ -83,11 +83,13 @@ enum class EndGameResult {
 // Return true if the specified side's king is in check
 inline bool IsInCheck(const GameState &state, bool white) {
 	const Bitboards &bb = state.bitboards;
-	int kingSq = -1;
 	uint64_t kbb = white ? bb.whiteKing : bb.blackKing;
-	for (int k = 0; k < 64; ++k) if (kbb & (1ULL << k)) { kingSq = k; break; }
-	if (kingSq == -1) return false; // defensive
-	return IsSquareAttacked(state, kingSq, !white);
+    if (!kbb) return false; // defensive: no king
+	return IsSquareAttacked(
+        state, 
+        (uint8_t)__builtin_ctzll(kbb), // this is the square the king is on 
+        !white
+    );
 }
 
 // Inspect the piece on `sq` in `state` and return its possible moves
@@ -106,23 +108,64 @@ inline uint64_t GenerateMovesForSquare(const GameState &state, uint8_t sq) {
     // Helper: simulate each candidate move and remove those that leave our king in check
     auto FilterMovesNotLeavingKingInCheck = [&](const GameState &st, int fromSq, uint64_t moves) -> uint64_t {
         if (moves == 0) return (uint64_t)0;
+
+        const bool movingIsWhite = st.whiteToMove;
+        const uint64_t ownKing = movingIsWhite ? st.bitboards.whiteKing : st.bitboards.blackKing;
+        if (!ownKing) return moves;  // no king: nothing to check
+        const int kingSq = __builtin_ctzll(ownKing);
+        const uint64_t fromMask = 1ULL << fromSq;
+        const bool isKing = (fromSq == kingSq);                 // the moving piece is our king
+        const bool isPawn = ((movingIsWhite ? st.bitboards.whitePawns : st.bitboards.blackPawns) & fromMask) != 0;   // the moving piece is one of our pawns
+
+        // ---- shortcut ----
+        // A move can only expose our king if: the king moves, the piece stands on a line through our
+        // king (it may be pinned), we are in check now, or it is en passant. Otherwise all moves are legal.
+        const uint64_t kingLines = rook_moves_magic((uint8_t)kingSq, 0) | bishop_moves_magic((uint8_t)kingSq, 0);
+        const bool inCheckNow = IsSquareAttacked(st, (uint8_t)kingSq, !movingIsWhite);   // is our king attacked by the other side right now?
+        if (!isKing                                   // not the king itself
+            && !(kingLines & fromMask)                 // not on a line through our king (so it cannot be pinned)
+            && !inCheckNow                             // we are not in check
+            && !(isPawn && st.enPassantSquare))        // not a pawn while en passant is possible
+            return moves;                              // then every move of this piece is legal
+
+        // ---- the pieces that could attack our king, and the current occupancy ----
+        const Bitboards& b = st.bitboards;
+        const uint64_t occ = whiteOcc | blackOcc;                    // all pieces now (from GenerateMovesForSquare)
+        const uint64_t eKnights = movingIsWhite ? b.blackKnights : b.whiteKnights;
+        const uint64_t eDiag = movingIsWhite ? (b.blackBishops | b.blackQueens) : (b.whiteBishops | b.whiteQueens);
+        const uint64_t eOrth = movingIsWhite ? (b.blackRooks | b.blackQueens) : (b.whiteRooks | b.whiteQueens);
+        const uint64_t ePawns = movingIsWhite ? b.blackPawns : b.whitePawns;
+        const uint64_t eKing = movingIsWhite ? b.blackKing : b.whiteKing;
+
+        // ---- test each remaining move on bitboards only (no copy, no MovePiece) ----
+        constexpr uint64_t FILE_A_ = 0x0101010101010101ULL, FILE_H_ = 0x8080808080808080ULL;
         uint64_t out = (uint64_t)0;
-        // Determine moving color from side-to-move (robust and cheap)
-        bool movingIsWhite = st.whiteToMove;
-        for (int to = 0; to < 64; ++to) {
-            uint64_t toMask = 1ULL << to;
-            if (!(moves & toMask)) continue;
-            GameState s2 = st; // copy
-            MovePiece(s2, fromSq, to);
-            // find king square for moving side after the move
-            int kingSq = -1;
-            uint64_t kbb = movingIsWhite ? s2.bitboards.whiteKing : s2.bitboards.blackKing;
-            for (int k = 0; k < 64; ++k) if (kbb & (1ULL << k)) { kingSq = k; break; }
-            if (kingSq == -1) continue; // should not happen; be conservative
-            // If opponent is NOT attacking our king, keep the move
-            if (!IsSquareAttacked(s2, kingSq, !movingIsWhite)) {
-                out |= toMask;
-            }
+        for (uint64_t m = moves; m; m &= m - 1) {
+            const int to = __builtin_ctzll(m);
+            const uint64_t toMask = 1ULL << to;
+
+            // the square of a piece we capture: normally 'to', but en passant takes the pawn behind 'to'
+            uint64_t capMask = toMask;
+            if (isPawn && ((fromSq ^ to) & 7) != 0 && !(occ & toMask))   // a pawn moving diagonally onto an empty square: en passant
+                capMask = 1ULL << (movingIsWhite ? to - 8 : to + 8);    // the captured pawn stands behind 'to'
+
+            const uint64_t occAfter = (occ & ~fromMask & ~capMask) | toMask;   // occupancy after the move
+            const uint64_t alive = ~capMask;                       // a captured enemy piece attacks nothing anymore
+            const int k = isKing ? to : kingSq;                      // where our king stands after the move
+            const uint64_t kMask = 1ULL << k;
+
+            // ---- the squares from which an enemy pawn would attack square k ----
+            const uint64_t pawnFrom = movingIsWhite
+                ? (((kMask << 7) & ~FILE_H_) | ((kMask << 9) & ~FILE_A_))     // black pawns attack downwards
+                : (((kMask >> 7) & ~FILE_A_) | ((kMask >> 9) & ~FILE_H_));    // white pawns attack upwards
+
+            const bool attacked =
+                (KnightAttacks((uint8_t)k) & eKnights & alive)
+                || (bishop_moves_magic((uint8_t)k, occAfter) & eDiag & alive)
+                || (rook_moves_magic((uint8_t)k, occAfter) & eOrth & alive)
+                || (pawnFrom & ePawns & alive)
+                || (KingAttacks((uint8_t)k) & eKing);
+            if (!attacked) out |= toMask;
         }
         return out;
     };
