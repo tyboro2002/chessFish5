@@ -15,11 +15,7 @@ inline uint64_t PawnMoves(const GameState &state, uint8_t sq) {
 
     uint64_t moves = 0ULL;
 
-    // file / rank masks
-    static constexpr uint64_t FILE_A = 0x0101010101010101ULL;
-    static constexpr uint64_t FILE_H = 0x8080808080808080ULL;
-    static constexpr uint64_t RANK_2 = 0x000000000000FF00ULL; // white double push
-    static constexpr uint64_t RANK_7 = 0x00FF000000000000ULL; // black double push
+    // file / rank masks (FILE_A, FILE_H, RANK_2 = white double push, RANK_7 = black double push): BoardConstants.h
 
     // White pawn (forward = <<8)
     if (bb.whitePawns & mask) {

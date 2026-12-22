@@ -9,6 +9,31 @@
 
 //static int g_isolatedPawnPenalty = 10;
 
+// ---- Passed pawns ----
+// For each square: the squares in front of a pawn on it, on its own file and the two neighbouring
+// files. The pawn is passed when no enemy pawn stands on any of those squares.
+struct PassedMasks { uint64_t white[64], black[64]; };
+static constexpr PassedMasks MakePassedMasks() {
+    PassedMasks m{};
+    for (int sq = 0; sq < 64; ++sq) {
+        int f = sq & 7, r = sq >> 3;                 // file 0..7 (a..h), rank 0..7 (1..8)
+        uint64_t files = FILE_A << f;                // own file
+        if (f > 0) files |= FILE_A << (f - 1);       // add file on the left 
+        if (f < 7) files |= FILE_A << (f + 1);       // add file on the right
+        uint64_t above = (r < 7) ? (~0ULL << (8 * (r + 1))) : 0;   // all squares on ranks above r
+        uint64_t below = (r > 0) ? (~0ULL >> (8 * (8 - r))) : 0;   // all squares on ranks below r
+        m.white[sq] = files & above; // white pawns move up
+        m.black[sq] = files & below; // black pawns move down
+    }
+    return m;
+}
+static constexpr PassedMasks PASSED_MASKS = MakePassedMasks();
+// Bonus for a passed pawn, by rank counted from its own side (index 1 = start rank, 6 = one step from promotion).
+// Small in the middlegame, large in the endgame: with fewer pieces left, a passed pawn is much harder to stop.
+static constexpr int PASSED_MG[8] = { 0, 0,  3,  6, 12, 20, 35, 0 };
+static constexpr int PASSED_EG[8] = { 0, 5, 10, 18, 32, 55, 80, 0 };
+
+
 static inline int EvaluateMaterial(const GameState &st) {
     const Bitboards &bb = st.bitboards;
     int score = 0;
@@ -40,6 +65,24 @@ static inline int EvaluateMaterial(const GameState &st) {
     addPieces(bb.blackQueens, PESTO_QUEEN, false);
     addPieces(bb.blackKing, PESTO_KING, false);
 
+    // Passed pawns: a bonus that grows with how far the pawn has advanced
+    for (uint64_t p = bb.whitePawns; p; p &= p - 1) {
+        int sq = __builtin_ctzll(p);
+        if (! (bb.blackPawns & PASSED_MASKS.white[sq])) {
+            int r = RankOf(sq);                         // White counts from rank 1: rank 7 is r = 6
+            mg += PASSED_MG[r];
+            eg += PASSED_EG[r];
+        }
+    }
+    for (uint64_t p = bb.blackPawns; p; p &= p - 1) {
+        int sq = __builtin_ctzll(p);
+        if (!(bb.whitePawns & PASSED_MASKS.black[sq])) {
+            int r = 7 - RankOf(sq);                     // Black counts from rank 8: rank 2 is r = 6
+            mg -= PASSED_MG[r];
+            eg -= PASSED_EG[r];
+        }
+    }
+
     phase = std::min(phase, PESTO_PHASE_MAX);   // an extra queen after promotion must not push it above 24
     score += (mg * phase + eg * (PESTO_PHASE_MAX - phase)) / PESTO_PHASE_MAX;
 
@@ -47,7 +90,7 @@ static inline int EvaluateMaterial(const GameState &st) {
 
     // Positional evaluation
     auto countIsolatedPawns = [](uint64_t pawns) -> int {
-        uint64_t files = 0x0101010101010101ULL; // mask for each file
+        uint64_t files = FILE_A; // file a, shifted to each file below
         int isolated = 0;
         for (int i = 0; i < 8; ++i) {
             uint64_t fileMask = files << i;
@@ -65,7 +108,6 @@ static inline int EvaluateMaterial(const GameState &st) {
 
     // King safety (penalize exposed kings)
     auto countKingExposure = [](uint64_t king, uint64_t pawns) -> int {
-        constexpr uint64_t FILE_A = 0x0101010101010101ULL, FILE_H = 0x8080808080808080ULL;
         // squares next to the king; masks stop the sideways shifts wrapping to the other edge
         uint64_t kingZone = king | (king << 8) | (king >> 8) | ((king << 1) & ~FILE_A) | ((king >> 1) & ~FILE_H);
         return __builtin_popcountll(kingZone & ~pawns);

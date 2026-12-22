@@ -5,11 +5,7 @@
 
 #include <cstdint>
 #include <array>
-
-static constexpr uint64_t FILE_A = 0x0101010101010101ULL;
-static constexpr uint64_t FILE_B = 0x0202020202020202ULL;
-static constexpr uint64_t FILE_G = 0x4040404040404040ULL;
-static constexpr uint64_t FILE_H = 0x8080808080808080ULL;
+#include "../BoardConstants.h"   // FILE_A, FILE_B, FILE_G, FILE_H
 
 constexpr uint64_t computeKnightAttacks(uint8_t sq) {
 	uint64_t bb = 1ULL << sq;
