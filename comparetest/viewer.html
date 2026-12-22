@@ -69,7 +69,7 @@ header h1{font-size:clamp(30px,5vw,48px)}
    <div class="fig"><b id="fGames">–</b><span>Games played</span></div>
    <div class="fig"><b id="fVerdict">–</b><span id="fVerdictL">Verdicts (passed / failed / open)</span></div>
   </div>
-  <p class="hint"><b>Add folder…</b> and pick a bench folder in <code>comparetest/results</code> (or the whole results folder to load every bench at once); each folder is a separate bench you can switch between. Or add or drop the <code>…_games.txt</code> files from <code>comparetest/results</code> (plus <code>versions.csv</code> for readable version names, and if you like the <code>…_results.csv</code> files for the time setting): simply select all files in that folder. Adding a file again after more games were played updates that match. Everything is remembered in this browser.</p>
+  <p class="hint"><b>Add folder…</b> and pick a bench folder in <code>comparetest/results</code> (or the whole results folder to load every bench at once); each folder is a separate bench you can switch between, and each time control in it (the <code>100ms</code>, <code>1000ms</code>, … subfolders) can be shown on its own or side by side. You can also add or drop single files (<code>…_games.txt</code>, <code>…_results.csv</code>, <code>versions.csv</code>), but use Add folder… for benches with several time controls: their files have the same names. Adding a file again after more games were played updates that match. Everything is remembered in this browser.</p>
  </div>
 </header>
 <div id="drop">Drop result files to add them</div>
@@ -96,25 +96,42 @@ header h1{font-size:clamp(30px,5vw,48px)}
 .llr::after{content:"";position:absolute;left:50%;top:-3px;bottom:-3px;border-left:1px solid var(--mute)}
 .axis{display:flex;justify-content:space-between;color:var(--mute);font-size:12px;margin:6px 7.5em 0 calc(21em + 24px);font-variant-numeric:tabular-nums}
 .sprt{display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:14px;color:var(--mute);margin-top:12px}
-.sprt label{display:inline-flex;gap:6px;align-items:center}
+.sprt label{display:inline-flex;gap:6px;align-items:center;cursor:help}.sprt label:hover{color:var(--ink)}
 @media(max-width:700px){.mrow{grid-template-columns:minmax(0,1fr) 6.5em}.track{grid-column:1/3;order:3}.mmeta{grid-column:1/3;order:4}.axis{margin:6px 0 0}}
 </style>
 <section class="wrap sec" id="matchSec">
- <div style="display:flex;flex-wrap:wrap;gap:10px 20px;align-items:center;justify-content:space-between;margin-bottom:14px"><h2 style="margin:0">Matches</h2><label id="benchL" hidden style="display:inline-flex;gap:10px;align-items:center;font-size:14px;color:var(--mute)">Bench <select id="bench" aria-label="Bench (results folder) to show"></select></label></div>
+ <div style="display:flex;flex-wrap:wrap;gap:10px 20px;align-items:center;justify-content:space-between;margin-bottom:14px"><h2 style="margin:0">Matches <small id="tcNow" style="font:500 15px Inter,sans-serif;color:var(--mute)"></small></h2><div style="display:flex;flex-wrap:wrap;gap:10px 20px"><label id="benchL" hidden style="display:inline-flex;gap:10px;align-items:center;font-size:14px;color:var(--mute)">Bench <select id="bench" aria-label="Bench (results folder) to show"></select></label><label id="tcL" hidden style="display:inline-flex;gap:10px;align-items:center;font-size:14px;color:var(--mute)">Time control <select id="tcSel" aria-label="Time control to show"></select></label></div></div>
  <div class="card">
   <div id="matches"><p class="note">No results yet. Use “Add results…” or drop your files anywhere on this page.</p></div>
   <div class="axis" id="axis"></div>
   <p class="note">Dot: how many Elo the challenger is stronger (right) or weaker (left) than the opponent. Bar: 95% range; the real value is very likely inside it. The bar under each match is the SPRT: it ends the test at the right edge (PASSED, challenger better) or the left edge (FAILED).</p>
   <div class="sprt">SPRT settings (as in settings.hpp):
-   <label>Elo0 <input type="number" id="e0" value="0" step="1"></label>
-   <label>Elo1 <input type="number" id="e1" value="10" step="1"></label>
-   <label>α <input type="number" id="al" value="0.05" step="0.01" min="0.001" max="0.5"></label>
-   <label>β <input type="number" id="be" value="0.05" step="0.01" min="0.001" max="0.5"></label>
+   <label data-sp="e0">Elo0 <input type="number" id="e0" value="0" step="1"></label>
+   <label data-sp="e1">Elo1 <input type="number" id="e1" value="10" step="1"></label>
+   <label data-sp="al">α <input type="number" id="al" value="0.05" step="0.01" min="0.001" max="0.5"></label>
+   <label data-sp="be">β <input type="number" id="be" value="0.05" step="0.01" min="0.001" max="0.5"></label>
   </div>
+  <p class="note" id="sprtNow" style="margin-top:8px"></p>
  </div>
 </section>
 
 <style>
+#tcTable td.c{cursor:pointer;font-variant-numeric:tabular-nums}
+#tcTable td.c:hover{background:light-dark(#eef1f3,#262b30)}
+#tcTable td.c.cur{background:light-dark(#fde3e1,#3a1f1d)}
+#tcTable td.c b{font-weight:700}#tcTable td.c small{color:var(--mute);margin-left:6px}
+#tcTable .chip{margin-left:6px;padding:0 7px;font-size:11px}
+</style>
+<section class="wrap sec" id="tcSec" hidden>
+ <h2>By time control</h2>
+ <div class="card">
+  <div class="scroll"><table id="tcTable"></table></div>
+  <p class="note">Each match at each time control: Elo difference and 95% range. Gains often shrink at longer times; a change that only wins at the shortest time may not be worth keeping. Click a cell to open that match at that time control. "–": not played at that time control.</p>
+ </div>
+</section>
+
+<style>
+#ranks .rk{cursor:pointer;border-radius:8px}#ranks .rk:hover{background:light-dark(#eef1f3,#262b30)}
 .rk{display:grid;grid-template-columns:2em minmax(0,21em) minmax(0,1fr) 8.5em;gap:4px 14px;align-items:center;padding:10px 6px;border-top:1px solid var(--line)}
 .rk:first-child{border-top:0}
 .rk .pos{font:700 20px "Inter Tight",sans-serif;color:var(--mute)}
@@ -134,7 +151,7 @@ header h1{font-size:clamp(30px,5vw,48px)}
  <div class="card">
   <div id="ranks"></div>
   <div class="rk" style="border:0;padding-top:0"><span></span><span></span><div class="raxis" id="raxis"></div><span></span></div>
-  <p class="note" id="rankNote">One Elo per version, worked out from all loaded matches together, so versions that never met are compared through the ones they both played. Bar: approximate 95% range. Matches played at different time settings are mixed here; load only one setting's files for a clean comparison.</p>
+  <p class="note" id="rankNote">One Elo per version, worked out from all loaded matches together, so versions that never met are compared through the ones they both played. Bar: approximate 95% range. Only matches at the time control shown above count here.</p>
  </div>
 </section>
 
@@ -166,7 +183,7 @@ td.n{text-align:end;font-variant-numeric:tabular-nums}
   <div class="card"><h2 style="font-size:18px">Result by colour</h2><div class="rows" id="colours"></div>
    <div class="key"><span><span class="k" style="background:var(--win)"></span>Win</span><span><span class="k" style="background:var(--draw)"></span>Draw</span><span><span class="k" style="background:var(--loss)"></span>Loss</span></div></div>
   <div class="card"><h2 style="font-size:18px">How games ended</h2><div class="rows" id="reasons"></div></div>
-  <div class="card"><h2 style="font-size:18px">Game length</h2><svg class="chart" id="lengths" style="height:180px;cursor:default" role="img" aria-label="Game length histogram"></svg></div>
+  <div class="card"><h2 style="font-size:18px">Game length</h2><svg class="chart" id="lengths" style="height:180px" role="img" aria-label="Game length histogram"></svg></div>
  </div>
  <div class="card" style="margin-top:20px"><h2 style="font-size:18px">Score per opening</h2><div class="scroll"><table class="stack-t"><thead><tr><th>Opening</th><th>Games</th><th>Challenger as white</th><th>Challenger as black</th><th>Score</th></tr></thead><tbody id="opens"></tbody></table></div><p class="note">Each opening is played twice, once with each colour. Openings where the challenger scores clearly worse can show where a change hurts.</p></div>
 </section>
@@ -179,6 +196,9 @@ td.n{text-align:end;font-variant-numeric:tabular-nums}
 #gbody tr{cursor:pointer}
 #gbody tr:hover{background:light-dark(#eef1f3,#262b30)}
 #gbody tr.sel{background:light-dark(#fde3e1,#3a1f1d)}
+#colours .r,#reasons .r{cursor:pointer;border-radius:6px;padding-inline:6px;margin-inline:-6px}#colours .r:hover,#reasons .r:hover,#opens tr:hover{background:light-dark(#eef1f3,#262b30)}#opens tr{cursor:pointer}#colours .stack i:hover{filter:brightness(1.25)}
+#lengths rect{cursor:pointer}#lengths rect:hover{opacity:1}#fExtra{cursor:pointer;align-self:center}
+.oc{font-weight:600;white-space:nowrap}.oc.w{color:var(--good)}.oc.l{color:var(--red)}.oc.d{color:var(--draw)}
 .res{font-weight:600}.res.w{color:var(--win)}.res.l{color:var(--loss)}.res.d{color:var(--draw)}
 .board{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));grid-template-rows:repeat(8,minmax(0,1fr));aspect-ratio:1;border:2px solid var(--ink);border-radius:2px;overflow:hidden;container-type:inline-size}
 .board div{display:flex;align-items:center;justify-content:center;font-size:10cqw;line-height:1;position:relative;user-select:none}
@@ -206,15 +226,16 @@ td.n{text-align:end;font-variant-numeric:tabular-nums}
     <select id="fRes" aria-label="Filter by result"><option value="">All results</option><option value="w">Challenger won</option><option value="d">Draws</option><option value="l">Challenger lost</option></select>
     <select id="fCol" aria-label="Filter by colour"><option value="">Both colours</option><option value="w">Challenger white</option><option value="b">Challenger black</option></select>
     <select id="fWhy" aria-label="Filter by how the game ended"><option value="">Any ending</option></select>
+    <span id="fExtra" class="chip" role="button" tabindex="0" title="Remove this filter" hidden></span>
    </div>
-   <div class="tbox scroll"><table><thead><tr><th>#</th><th>White</th><th>Black</th><th>Result</th><th>Ended by</th><th>Moves</th></tr></thead><tbody id="gbody"></tbody></table></div>
+   <div class="tbox scroll"><table><thead><tr><th>#</th><th>White</th><th>Black</th><th>Result</th><th>Ended by</th><th>Outcome</th><th>Moves</th></tr></thead><tbody id="gbody"></tbody></table></div>
    <p class="note" id="gcount"></p>
   </div>
   <div class="card" id="viewer">
    <div class="who" id="topName">–</div>
    <div class="board" id="board" aria-label="Chess board"></div>
    <div class="who" id="botName">–</div>
-   <div class="ctrl"><button id="bStart" type="button" aria-label="Start">⏮</button><button id="bPrev" type="button" aria-label="Previous move">◀</button><button id="bNext" type="button" aria-label="Next move">▶</button><button id="bEnd" type="button" aria-label="End">⏭</button><button id="bFlip" type="button" aria-label="Flip board">⇅</button></div>
+   <div class="ctrl"><button id="bStart" type="button" aria-label="Start" data-tip="<b>Start</b><br>Go to the starting position<br><span style=&quot;opacity:.7&quot;>Key: Home</span>">⏮</button><button id="bPrev" type="button" aria-label="Previous move" data-tip="<b>Previous move</b><br>Take back one move<br><span style=&quot;opacity:.7&quot;>Key: ←</span>">◀</button><button id="bNext" type="button" aria-label="Next move" data-tip="<b>Next move</b><br>Play the next move<br><span style=&quot;opacity:.7&quot;>Key: →</span>">▶</button><button id="bEnd" type="button" aria-label="End" data-tip="<b>End</b><br>Go to the final position<br><span style=&quot;opacity:.7&quot;>Key: End</span>">⏭</button><button id="bFlip" type="button" aria-label="Flip board" data-tip="<b>Flip board</b><br>Turn the board around. By default the challenger is at the bottom">⇅</button></div>
    <div id="moves"></div>
    <p class="note">Arrow keys step through the game.</p>
   </div>
@@ -264,9 +285,12 @@ function stats(w, d, l) {
 }
 function sprtCfg() { const g = (id, d) => { const x = parseFloat($(id).value); return isFinite(x) ? x : d; }; return { e0: g('e0', 0), e1: g('e1', 10), a: g('al', .05), b: g('be', .05) }; }
 function llr(w, d, l, c) {
- const n = w + d + l; if (n < 2) return 0;
- const m = (w + 0.5 * d) / n, v = (w * (1 - m) ** 2 + d * (0.5 - m) ** 2 + l * m * m) / n;
- if (v <= 1e-9) return 0;
+ let n = w + d + l; if (n < 2) return 0;
+ let m = (w + 0.5 * d) / n, v = (w * (1 - m) ** 2 + d * (0.5 - m) ** 2 + l * m * m) / n;
+ if (v <= 1e-9) { // every game the same result: add a virtual draw (or a win and a loss if all were draws)
+  if (d === n) { w++; l++; } else d++;
+  n = w + d + l; m = (w + 0.5 * d) / n; v = (w * (1 - m) ** 2 + d * (0.5 - m) ** 2 + l * m * m) / n;
+ }
  const s0 = eloToScore(c.e0), s1 = eloToScore(c.e1);
  return n * (s1 - s0) * (2 * m - s0 - s1) / (2 * v);
 }
@@ -344,29 +368,57 @@ try { files = JSON.parse(localStorage.getItem(STORE) || '{}') || {}; } catch (e)
 const save = () => { try { localStorage.setItem(STORE, JSON.stringify(files)); } catch (e) {} };
 let matches = [], selKey = null, selGame = null;
 
-// Files are stored as "<bench folder>/<file name>" (or just the file name for the results folder
-// itself), so benches with the same versions don't overwrite each other.
-const benchOf = key => key.includes('/') ? key.slice(0, key.lastIndexOf('/')) : '';
-const baseOf = key => key.slice(key.lastIndexOf('/') + 1);
-let curBench = null;
-try { curBench = localStorage.getItem(STORE + '-bench'); } catch (e) {}
+// Files are stored as "<bench folder>/<time control>/<file name>", e.g. "my-bench/100ms/x_games.txt"
+// ("" for the results folder itself), so benches and time controls don't overwrite each other.
+// Files from before time controls existed have no time-control folder: their _results.csv says
+// which time they were played at.
+const TCRE = /^(\d+ms|depth\d+)$/;
+function splitKey(key) {
+ const parts = key.split('/'), base = parts.pop();
+ const tc = parts.length && TCRE.test(parts[parts.length - 1]) ? parts.pop() : '';
+ return { bench: parts.join('/'), tc, base };
+}
+const benchOf = key => splitKey(key).bench;
+const tcText = tc => /^\d+ms$/.test(tc) ? parseInt(tc) + ' ms/move' : /^depth\d+$/.test(tc) ? 'depth ' + tc.slice(5) : 'time not recorded';
+const tcOrder = tc => /^\d+ms$/.test(tc) ? parseInt(tc) : /^depth\d+$/.test(tc) ? 1e7 + +tc.slice(5) : 1e9;
+const csvTc = csv => csv ? (+csv.move_ms > 0 ? (+csv.move_ms) + 'ms' : csv.depth ? 'depth' + (+csv.depth) : '') : '';
+let curBench = null, curTc = null, byTc = {}, tcs = [];
+try { curBench = localStorage.getItem(STORE + '-bench'); curTc = localStorage.getItem(STORE + '-tc'); } catch (e) {}
 function rebuild() {
  const benches = [...new Set(Object.keys(files).map(benchOf))].sort();
  if (!benches.includes(curBench)) curBench = benches.length ? benches[benches.length - 1] : '';
  $('benchL').hidden = benches.length < 2;
  $('bench').innerHTML = benches.map(b => `<option value="${esc(b)}"${b === curBench ? ' selected' : ''}>${esc(b || 'results folder itself')}</option>`).join('');
- const mine = Object.entries(files).filter(([k]) => benchOf(k) === curBench).map(([k, t]) => [baseOf(k), t]);
- const byKey = {};
- for (const [name, text] of mine) {
-  if (/_games\.txt$/i.test(name)) { const p = parseGames(text, name); byKey[p.key] = Object.assign(byKey[p.key] || {}, p); }
+ const mine = Object.entries(files).map(([k, t]) => Object.assign(splitKey(k), { text: t })).filter(f => f.bench === curBench);
+ // matches per folder (time control, or '' for files from before time controls)
+ const byFolder = {};
+ for (const f of mine) {
+  if (!/_games\.txt$/i.test(f.base)) continue;
+  const p = parseGames(f.text, f.base), box = byFolder[f.tc] = byFolder[f.tc] || {};
+  box[p.key] = Object.assign(box[p.key] || {}, p);
  }
- for (const [name, text] of mine) {
-  const m = name.match(/^(.+?)-vs-(.+?)_results\.csv$/i);
-  if (m) { const k = m[1] + ' vs ' + m[2]; if (byKey[k]) byKey[k].csv = parseCsv(text); }
+ for (const f of mine) {
+  const m = f.base.match(/^(.+?)-vs-(.+?)_results\.csv$/i);
+  if (m) { const k = m[1] + ' vs ' + m[2]; if (byFolder[f.tc] && byFolder[f.tc][k]) byFolder[f.tc][k].csv = parseCsv(f.text); }
  }
  vinfo = {};
- for (const [name, text] of mine) if (/^versions\.csv$/i.test(name)) Object.assign(vinfo, parseVersions(text));
- matches = Object.values(byKey).filter(x => x.games && x.games.length);
+ for (const f of mine) if (/^versions\.csv$/i.test(f.base)) Object.assign(vinfo, parseVersions(f.text));
+ // group by time control; older files go to the time control their _results.csv names (if it has
+ // none: the one most of the older files name)
+ byTc = {};
+ const legacy = Object.values(byFolder[''] || {}), named = legacy.map(x => csvTc(x.csv)).filter(Boolean);
+ const common = named.sort((a, b) => named.filter(x => x === b).length - named.filter(x => x === a).length)[0] || 'unknown';
+ for (const [tc, box] of Object.entries(byFolder))
+  for (const x of Object.values(box)) {
+   if (!x.games || !x.games.length) continue;
+   const t = tc || csvTc(x.csv) || common;
+   (byTc[t] = byTc[t] || {})[x.key] = x;
+  }
+ tcs = Object.keys(byTc).sort((a, b) => tcOrder(a) - tcOrder(b));
+ if (!tcs.includes(curTc)) curTc = tcs.length ? tcs[0] : null;
+ $('tcL').hidden = tcs.length < 2;
+ $('tcSel').innerHTML = tcs.map(t => `<option value="${esc(t)}"${t === curTc ? ' selected' : ''}>${esc(tcText(t))}</option>`).join('');
+ matches = curTc ? Object.values(byTc[curTc]) : [];
  if (!matches.find(x => x.key === selKey)) selKey = matches.length ? matches[matches.length - 1].key : null;
  render();
 }
@@ -397,19 +449,64 @@ function render() {
 
  $('matches').innerHTML = matches.length ? matches.map(m => {
   const s = m.st, ok = s.ok;
-  const tc = m.csv ? (+m.csv.move_ms > 0 ? `${m.csv.move_ms} ms/move` : `depth ${m.csv.depth}`) : '';
+  const tc = curTc && tcs.length < 2 ? tcText(curTc) : '';
   const lp = Math.max(0, Math.min(100, (m.llr - b.lo) / (b.hi - b.lo) * 100));
   const llrBar = lp >= 50 ? `<i style="left:50%;width:${lp - 50}%;background:var(--good)"></i>` : `<i style="left:${lp}%;width:${50 - lp}%;background:var(--win)"></i>`;
   const chip = m.verdict === 'pass' ? '<span class="chip pass">PASSED</span>' : m.verdict === 'fail' ? '<span class="chip fail">FAILED</span>' : '<span class="chip">running / open</span>';
   return `<div class="mrow${m.key === selKey ? ' sel' : ''}" data-k="${esc(m.key)}" tabindex="0" role="button">
-   <div class="mname"><b>${esc(m.chalName)} vs ${esc(m.oppName)}</b>${vtext(m.chalId) || vtext(m.oppId) ? `<small class="lbl">${esc(vtext(m.chalId) || m.chalId)} <i>vs</i> ${esc(vtext(m.oppId) || m.oppId)}</small>` : ''}<small>${esc(m.chalId)} vs ${esc(m.oppId)}</small></div>
-   <div class="track"><div class="zero" style="left:${pos(0)}%"></div>${ok ? `<div class="rng" style="left:${pos(s.lo)}%;width:${pos(s.hi) - pos(s.lo)}%"></div><div class="dot" style="left:${pos(s.elo)}%"></div>` : ''}</div>
-   <div class="melo">${ok ? fmt(s.elo) : 'n/a'}<small>${ok ? `${fmtB(s.lo)} to ${fmtB(s.hi)}` : 'too few games'}</small></div>
-   <div class="mmeta">${chip}<span class="llr" title="SPRT: ${m.llr.toFixed(2)} of ${b.lo.toFixed(2)} … ${b.hi.toFixed(2)}">${llrBar}</span><span>LLR ${m.llr.toFixed(2)}</span><span>+${s.w} =${s.d} −${s.l} (${s.n} games, ${(100 * s.score).toFixed(1)}%)</span>${tc ? `<span>${esc(tc)}</span>` : ''}</div>
+   <div class="mname" data-part="name"><b>${esc(m.chalName)} vs ${esc(m.oppName)}</b>${vtext(m.chalId) || vtext(m.oppId) ? `<small class="lbl">${esc(vtext(m.chalId) || m.chalId)} <i>vs</i> ${esc(vtext(m.oppId) || m.oppId)}</small>` : ''}<small>${esc(m.chalId)} vs ${esc(m.oppId)}</small></div>
+   <div class="track" data-part="elo"><div class="zero" style="left:${pos(0)}%"></div>${ok ? `<div class="rng" style="left:${pos(s.lo)}%;width:${pos(s.hi) - pos(s.lo)}%"></div><div class="dot" style="left:${pos(s.elo)}%"></div>` : ''}</div>
+   <div class="melo" data-part="elo">${ok ? fmt(s.elo) : 'n/a'}<small>${ok ? `${fmtB(s.lo)} to ${fmtB(s.hi)}` : noEloWhy(m)}</small></div>
+   <div class="mmeta"><span data-part="verdict">${chip}</span><span class="llr" data-part="llr">${llrBar}</span><span data-part="llr">LLR ${m.llr.toFixed(2)}</span><span data-part="wdl">+${s.w} =${s.d} −${s.l} (${s.n} games, ${(100 * s.score).toFixed(1)}%)</span>${tc ? `<span>${esc(tc)}</span>` : ''}</div>
   </div>`;
  }).join('') : '<p class="note">No results yet. Use “Add results…” or drop your files anywhere on this page.</p>';
+ $('tcNow').textContent = curTc ? '· ' + tcText(curTc) : '';
+ renderTcTable(c, b);
  renderRanking();
  renderDetail();
+}
+// Why a match has no Elo number yet (shown under "n/a" and in its tooltip)
+function noEloWhy(m) { const s = m.st; return s.n < 2 ? 'too few games' : s.w === s.n ? 'won every game' : s.l === s.n ? 'lost every game' : s.d === s.n ? 'all draws' : 'too few games'; }
+// Tooltips for the match rows: each part explains itself with this match's numbers.
+$('matches').onmousemove = e => {
+ const row = e.target.closest('.mrow'), part = e.target.closest('[data-part]');
+ if (!row || e.target.closest('[data-v]')) { if (!e.target.closest('[data-v]')) hideTip(); return; }
+ const m = matches.find(x => x.key === row.dataset.k); if (!m) { hideTip(); return; }
+ const s = m.st, c = sprtCfg(), b = bounds(c), A = esc(m.chalName), B = esc(m.oppName), click = `<br><span style="opacity:.7">Click to open this match</span>`;
+ const k = part ? part.dataset.part : 'name';
+ let h = '';
+ if (k === 'elo') h = s.ok
+  ? `<b>${fmt(s.elo)} Elo for ${A}</b> vs ${B}<br>95% range: ${fmtB(s.lo)} to ${fmtB(s.hi)}: the real difference is very likely inside it.<br>${s.lo > 0 ? `The whole range is above 0, so ${A} is very likely stronger.` : s.hi < 0 ? `The whole range is below 0, so ${A} is very likely weaker.` : `The range still crosses 0, so it isn't clear yet which one is stronger.`}<br><span style="opacity:.7">Dot: the estimate. Bar: the 95% range. Dashed line: 0 (equal strength).</span>`
+  : `<b>No Elo estimate yet</b><br>${A} ${noEloWhy(m)} (${s.n} games). The Elo formula needs at least one game with a different result, so the gap can't be measured yet.${m.verdict === 'pass' ? `<br>The SPRT can already decide: it only asks whether ${A} is better, not by how much.` : ''}`;
+ else if (k === 'verdict') h = m.verdict === 'pass'
+  ? `<b style="color:var(--good)">PASSED</b><br>The games clearly favour "${A} is ${c.e1}+ Elo better than ${B}" over "no gain". A worthless change gets here only about ${(c.a * 100).toFixed(0)}% of the time. Keep the change.`
+  : m.verdict === 'fail' ? `<b style="color:var(--red)">FAILED</b><br>The games clearly favour "no gain" (${c.e0} Elo) over "${A} is ${c.e1}+ Elo better". A real +${c.e1} change gets here only about ${(c.b * 100).toFixed(0)}% of the time. Drop or rework the change.`
+  : `<b>Running / open</b><br>Not enough evidence yet either way. Play more games until the SPRT passes or fails.`;
+ else if (k === 'llr') { const need = m.llr >= 0 ? b.hi - m.llr : m.llr - b.lo;
+  h = `<b>SPRT: LLR ${m.llr.toFixed(2)}</b><br>Evidence for "+${c.e1} Elo" over "+${c.e0} Elo", added up game by game.<br>PASSED at ${b.hi.toFixed(2)} (right edge) · FAILED at ${b.lo.toFixed(2)} (left edge).${m.verdict === 'open' ? `<br>Now ${need.toFixed(2)} away from ${m.llr >= 0 ? 'PASSED' : 'FAILED'}.` : ''}<br><span style="opacity:.7">Green: leaning towards PASSED. Red: leaning towards FAILED.</span>`; }
+ else if (k === 'wdl') h = `<b>${s.n} games</b> from ${A}'s side<br><span style="color:var(--good)">+${s.w} won</span> · =${s.d} drawn · <span style="color:var(--red)">−${s.l} lost</span><br>Score ${(s.score * 100).toFixed(1)}%: a win counts 1, a draw ½. 50% means equal strength.`;
+ else h = `<b>${A} vs ${B}</b>${curTc ? ' · ' + esc(tcText(curTc)) : ''}<br>Challenger: ${esc(vtext(m.chalId) || m.chalId)}<br>Opponent: ${esc(vtext(m.oppId) || m.oppId)}<br>${s.n} games, ${m.verdict === 'pass' ? 'PASSED' : m.verdict === 'fail' ? 'FAILED' : 'still open'}`;
+ showTip(e, h + click);
+};
+$('matches').onmouseleave = hideTip;
+function renderTcTable(c, b) {
+ $('tcSec').hidden = tcs.length < 2;
+ if (tcs.length < 2) return;
+ const keys = [];
+ for (const t of tcs) for (const k of Object.keys(byTc[t])) if (!keys.includes(k)) keys.push(k);
+ const head = `<thead><tr><th>Match</th>${tcs.map(t => `<th>${esc(tcText(t))}</th>`).join('')}</tr></thead>`;
+ const rows = keys.map(k => {
+  const any = tcs.map(t => byTc[t][k]).find(Boolean);
+  const cells = tcs.map(t => {
+   const m = byTc[t][k]; if (!m) return '<td style="color:var(--mute)">–</td>';
+   let w = 0, d = 0, l = 0; m.games.forEach(g => g.r === 'w' ? w++ : g.r === 'd' ? d++ : l++);
+   const s = stats(w, d, l), L = llr(w, d, l, c), v = L >= b.hi ? 'pass' : L <= b.lo ? 'fail' : '';
+   const chip = v ? `<span class="chip ${v}">${v === 'pass' ? 'PASSED' : 'FAILED'}</span>` : '';
+   return `<td class="c${t === curTc && k === selKey ? ' cur' : ''}" data-t="${esc(t)}" data-k="${esc(k)}"><b>${s.ok ? fmt(s.elo) : 'n/a'}</b><small>${s.ok ? `${fmtB(s.lo)} to ${fmtB(s.hi)} · ` : ''}${s.n} g</small>${chip}</td>`;
+  }).join('');
+  return `<tr><td><span data-v="${esc(any.chalId)}">${esc(any.chalName)}</span> vs <span data-v="${esc(any.oppId)}">${esc(any.oppName)}</span></td>${cells}</tr>`;
+ }).join('');
+ $('tcTable').innerHTML = head + `<tbody>${rows}</tbody>`;
 }
 
 // ------------------------------------------------------------------ ranking over all versions
@@ -465,7 +562,7 @@ function renderRanking() {
  $('ranks').innerHTML = inn.map((x, i) => {
   const name = x.id.split('@')[0];
   const lab = vtext(x.id);
-  return `<div class="rk${x.v === a ? ' anc' : ''}"><span class="pos">${i + 1}</span><div class="nm"><b>${esc(name)}${lab ? ` <span class="lbl">· ${esc(lab)}</span>` : ''}</b><small>${esc(x.id)} · ${x.games} games</small></div>
+  return `<div class="rk${x.v === a ? ' anc' : ''}" data-id="${esc(x.id)}" data-elo="${x.elo}" data-err="${x.v === a ? 0 : x.err}" data-pos="${i + 1}"><span class="pos">${i + 1}</span><div class="nm"><b>${esc(name)}${lab ? ` <span class="lbl">· ${esc(lab)}</span>` : ''}</b><small>${esc(x.id)} · ${x.games} games</small></div>
   <div class="track"><div class="zero" style="left:${X(0)}%"></div>${x.v !== a && isFinite(x.err) ? `<div class="rng" style="left:${X(x.elo - x.err)}%;width:${X(x.elo + x.err) - X(x.elo - x.err)}%"></div>` : ''}<div class="dot" style="left:${X(x.elo)}%"></div></div>
   <div class="el">${x.v === a ? '0' : fmt(x.elo)}<small>${x.v === a ? 'reference' : isFinite(x.err) ? '± ' + Math.round(x.err) : ''}</small></div></div>`;
  }).join('') + (out.length ? `<p class="note">Not connected to ${esc(anchorId)} by any match, so not rated here: ${out.map(x => esc(x.id)).join(', ')}.</p>` : '');
@@ -475,6 +572,29 @@ function renderRanking() {
  $('raxis').innerHTML = tv.map(v => `<span style="left:${X(v)}%">${v > 0 ? '+' : ''}${v}</span>`).join('');
 }
 $('anchor').onchange = e => { anchorId = e.target.value; renderRanking(); };
+// Ranking rows: a tooltip with the version's matches, and a click opens its match against the reference
+// (or, for the reference itself or a version that never played it, its match with the most games).
+function rankMatches(id) {
+ return matches.filter(m => m.st && m.st.n > 0 && (m.chalId === id || m.oppId === id)).map(m => {
+  const me = m.chalId === id, w = me ? m.st.w : m.st.l, l = me ? m.st.l : m.st.w, d = m.st.d, n = m.st.n;
+  return { m, other: me ? m.oppId : m.chalId, w, d, l, n, sc: (w + d / 2) / n };
+ }).sort((a, b) => (b.other === anchorId) - (a.other === anchorId) || b.n - a.n);
+}
+$('ranks').onmousemove = e => {
+ const r = e.target.closest('.rk[data-id]'); if (!r) { hideTip(); return; }
+ const id = r.dataset.id, name = id.split('@')[0], lab = vtext(id), elo = +r.dataset.elo, err = +r.dataset.err, ref = id === anchorId;
+ const list = rankMatches(id), open = list[0];
+ const head = `<b>#${r.dataset.pos} ${esc(name)}</b>${lab ? ' · ' + esc(lab) : ''}<br><span style="opacity:.7">${esc(id)}</span><br>`;
+ const rating = ref ? `Reference: every other Elo is measured against this version<br>`
+  : `<b>${fmt(elo)} Elo</b> vs ${esc(anchorId.split('@')[0])}${isFinite(err) ? ` (95% range ${fmtB(elo - err)} to ${fmtB(elo + err)})` : ''}<br>`;
+ const rows = list.map(x => `vs ${esc(x.other.split('@')[0])}: <span style="color:var(--good)">+${x.w}</span> =${x.d} <span style="color:var(--red)">−${x.l}</span> (${(x.sc * 100).toFixed(0)}%)`).join('<br>');
+ showTip(e, head + rating + (rows ? `<br>${rows}<br>` : '') + (open ? `<br><span style="opacity:.7">Click to open ${esc(open.m.chalName)} vs ${esc(open.m.oppName)}</span>` : ''));
+};
+$('ranks').onmouseleave = hideTip;
+$('ranks').onclick = e => {
+ const r = e.target.closest('.rk[data-id]'); if (!r) return; const x = rankMatches(r.dataset.id)[0]; if (!x) return;
+ hideTip(); selKey = x.m.key; selGame = null; render(); $('detSec').scrollIntoView({ block: 'start' });
+};
 
 // ------------------------------------------------------------------ selected match
 function svgSize(svg) { const w = svg.clientWidth || 500, h = svg.clientHeight || 240; svg.setAttribute('viewBox', `0 0 ${w} ${h}`); return [w, h]; }
@@ -483,19 +603,19 @@ function renderDetail() {
  $('detSec').hidden = $('gamesSec').hidden = !m;
  if (!m) return;
  const la = vtext(m.chalId), lb = vtext(m.oppId);
- $('selTitle').innerHTML = `${esc(m.chalName)} vs ${esc(m.oppName)}<small>${la || lb ? esc(la || m.chalId) + ' vs ' + esc(lb || m.oppId) + ' · ' : ''}${esc(m.chalId)} vs ${esc(m.oppId)}</small>`;
+ $('selTitle').innerHTML = `${esc(m.chalName)} vs ${esc(m.oppName)}<small>${curTc ? esc(tcText(curTc)) + ' · ' : ''}${la || lb ? esc(la || m.chalId) + ' vs ' + esc(lb || m.oppId) + ' · ' : ''}${esc(m.chalId)} vs ${esc(m.oppId)}</small>`;
  const c = sprtCfg(), b = bounds(c);
  // running series in the order games finished
  let w = 0, d = 0, l = 0;
  m.series = m.games.map(g => { g.r === 'w' ? w++ : g.r === 'd' ? d++ : l++; const s = stats(w, d, l); return { s, llr: llr(w, d, l, c), g }; });
  drawTrend(m); drawLlr(m, b);
  // colours
- const col = [true, false].map(cw => { const gs = m.games.filter(g => g.chalWhite === cw); return { label: cw ? 'As white' : 'As black', w: gs.filter(g => g.r === 'w').length, d: gs.filter(g => g.r === 'd').length, l: gs.filter(g => g.r === 'l').length }; });
- $('colours').innerHTML = col.map(x => { const n = x.w + x.d + x.l || 1; return `<div class="r"><span>${x.label}</span><div class="stack"><i style="width:${x.w / n * 100}%;background:var(--win)"></i><i style="width:${x.d / n * 100}%;background:var(--draw)"></i><i style="width:${x.l / n * 100}%;background:var(--loss)"></i></div><span class="v">+${x.w} =${x.d} −${x.l}</span></div>`; }).join('');
+ const col = [true, false].map(cw => { const gs = m.games.filter(g => g.chalWhite === cw); return { cw, label: cw ? 'As white' : 'As black', w: gs.filter(g => g.r === 'w').length, d: gs.filter(g => g.r === 'd').length, l: gs.filter(g => g.r === 'l').length }; });
+ $('colours').innerHTML = col.map(x => { const n = x.w + x.d + x.l || 1; return `<div class="r" data-col="${x.cw ? 'w' : 'b'}"><span>${x.label}</span><div class="stack"><i data-res="w" style="width:${x.w / n * 100}%;background:var(--win)"></i><i data-res="d" style="width:${x.d / n * 100}%;background:var(--draw)"></i><i data-res="l" style="width:${x.l / n * 100}%;background:var(--loss)"></i></div><span class="v">+${x.w} =${x.d} −${x.l}</span></div>`; }).join('');
  // reasons
  const why = {}; m.games.forEach(g => { const k = g.reason.replace(/ \(.*$/, ''); why[k] = (why[k] || 0) + 1; });
  const wmax = Math.max(1, ...Object.values(why));
- $('reasons').innerHTML = Object.entries(why).sort((a, b2) => b2[1] - a[1]).map(([k, n]) => `<div class="r"><span>${esc(k)}</span><div><div class="bar" style="width:${n / wmax * 100}%"></div></div><span class="v">${n}</span></div>`).join('');
+ $('reasons').innerHTML = Object.entries(why).sort((a, b2) => b2[1] - a[1]).map(([k, n]) => `<div class="r" data-why="${esc(k)}"><span>${esc(k)}</span><div><div class="bar" style="width:${n / wmax * 100}%"></div></div><span class="v">${n}</span></div>`).join('');
  $('fWhy').innerHTML = '<option value="">Any ending</option>' + Object.keys(why).sort().map(k => `<option value="${esc(k)}">${esc(k)}</option>`).join('');
  drawLengths(m);
  // openings
@@ -503,7 +623,7 @@ function renderDetail() {
  m.games.forEach(g => { const k = g.moves.slice(0, 6).join(' '); (op[k] = op[k] || []).push(g); });
  const cell = gs => { const ww = gs.filter(g => g.r === 'w').length, dd = gs.filter(g => g.r === 'd').length, ll = gs.filter(g => g.r === 'l').length; return gs.length ? `+${ww} =${dd} −${ll}` : '–'; };
  $('opens').innerHTML = Object.entries(op).map(([k, gs]) => ({ k, gs, sc: gs.reduce((a, g) => a + (g.r === 'w' ? 1 : g.r === 'd' ? .5 : 0), 0) / gs.length }))
-  .sort((a, b2) => a.sc - b2.sc).map(o => `<tr><td>${esc(OPENING_NAMES[o.k] || o.k)}</td><td class="n">${o.gs.length}</td><td>${cell(o.gs.filter(g => g.chalWhite))}</td><td>${cell(o.gs.filter(g => !g.chalWhite))}</td><td class="n" style="color:${o.sc > .5 ? 'var(--good)' : o.sc < .5 ? 'var(--win)' : 'var(--mute)'}">${(o.sc * 100).toFixed(0)}%</td></tr>`).join('');
+  .sort((a, b2) => a.sc - b2.sc).map(o => `<tr data-k="${esc(o.k)}" data-name="${esc(OPENING_NAMES[o.k] || o.k)}"><td>${esc(OPENING_NAMES[o.k] || o.k)}</td><td class="n">${o.gs.length}</td><td data-col="w">${cell(o.gs.filter(g => g.chalWhite))}</td><td data-col="b">${cell(o.gs.filter(g => !g.chalWhite))}</td><td class="n" style="color:${o.sc > .5 ? 'var(--good)' : o.sc < .5 ? 'var(--win)' : 'var(--mute)'}">${(o.sc * 100).toFixed(0)}%</td></tr>`).join('');
  renderGames();
 }
 
@@ -554,7 +674,7 @@ function drawLengths(m) {
  const step = max > 150 ? 20 : 10, bins = Math.ceil((max + 1) / step), cnt = Array(bins).fill(0);
  lens.forEach(x => cnt[Math.min(bins - 1, Math.floor(x / step))]++);
  const top = Math.max(1, ...cnt), bw = (W - L - R) / bins;
- svg.innerHTML = cnt.map((c, i) => `<rect x="${L + i * bw + 1}" y="${T + (1 - c / top) * (H - T - B)}" width="${Math.max(1, bw - 2)}" height="${c / top * (H - T - B)}" fill="var(--red)" opacity=".8"><title>${i * step}–${i * step + step - 1} moves: ${c} games</title></rect>`).join('')
+ svg.innerHTML = cnt.map((c, i) => `<rect data-a="${i * step}" data-b="${i * step + step - 1}" x="${L + i * bw + 1}" y="${T + (1 - c / top) * (H - T - B)}" width="${Math.max(1, bw - 2)}" height="${c / top * (H - T - B)}" fill="var(--red)" opacity=".8"></rect>`).join('')
   + [0, Math.floor(bins / 2), bins].map(i => `<text x="${L + i * bw}" y="${H - 6}" text-anchor="middle">${i * step}</text>`).join('') + `<text x="${L - 6}" y="${T + 10}" text-anchor="end">${top}</text>`;
 }
 
@@ -562,9 +682,11 @@ function drawLengths(m) {
 function renderGames() {
  const m = matches.find(x => x.key === selKey); if (!m) return;
  const fr = $('fRes').value, fc = $('fCol').value, fw = $('fWhy').value;
- const list = m.games.filter(g => (!fr || g.r === fr) && (!fc || (fc === 'w') === g.chalWhite) && (!fw || g.reason.replace(/ \(.*$/, '') === fw));
+ if (gExtra && gExtra.key !== selKey) gExtra = null;
+ const list = m.games.filter(g => (!fr || g.r === fr) && (!fc || (fc === 'w') === g.chalWhite) && (!fw || g.reason.replace(/ \(.*$/, '') === fw) && (!gExtra || gExtra.test(g)));
+ $('fExtra').hidden = !gExtra; $('fExtra').textContent = gExtra ? gExtra.label + ' ✕' : '';
  const idOf = name => name === m.chalName ? m.chalId : name === m.oppName ? m.oppId : name;
- $('gbody').innerHTML = list.map(g => `<tr data-n="${g.num}" class="${selGame && selGame.num === g.num ? 'sel' : ''}"><td class="n">${g.num}</td><td><span data-v="${esc(idOf(g.white))}">${esc(g.white)}</span></td><td><span data-v="${esc(idOf(g.black))}">${esc(g.black)}</span></td><td class="res ${g.r}">${g.res}</td><td>${esc(g.reason)}</td><td class="n">${Math.ceil(g.moves.length / 2)}</td></tr>`).join('');
+ $('gbody').innerHTML = list.map(g => `<tr data-n="${g.num}" class="${selGame && selGame.num === g.num ? 'sel' : ''}"><td class="n">${g.num}</td><td><span data-v="${esc(idOf(g.white))}">${esc(g.white)}</span></td><td><span data-v="${esc(idOf(g.black))}">${esc(g.black)}</span></td><td class="res ${g.r}">${g.res}</td><td>${esc(g.reason)}</td><td class="oc ${g.r}">${g.r === 'w' ? esc(m.chalName) + ' won' : g.r === 'l' ? esc(m.chalName) + ' lost' : 'draw'}</td><td class="n">${Math.ceil(g.moves.length / 2)}</td></tr>`).join('');
  $('gcount').textContent = `${list.length} of ${m.games.length} games. Click one to replay it.`;
  if (!selGame || !m.games.includes(selGame)) openGame(list[0] || m.games[0], false);
 }
@@ -612,7 +734,7 @@ function drawBoard() {
  const top = flip ? [g.white, 'white'] : [g.black, 'black'], bot = flip ? [g.black, 'black'] : [g.white, 'white'];
  const mm = matches.find(x => x.key === selKey) || {}, idOf = name => name === mm.chalName ? mm.chalId : name === mm.oppName ? mm.oppId : name;
  const who = (name, col) => { const lab = vtext(idOf(name)); return `<span><span data-v="${esc(idOf(name))}">${esc(name)}</span>${lab ? ` <span class="lab">· ${esc(lab)}</span>` : ''} <small class="col">(${col})</small></span>`; };
- $('topName').innerHTML = `${who(top[0], top[1])}<small>game ${g.num} · ${esc(g.res)}</small>`;
+ $('topName').innerHTML = `${who(top[0], top[1])}<small>game ${g.num} · ${esc(g.res)}${curTc ? ' · ' + esc(tcText(curTc)) : ''}</small>`;
  $('botName').innerHTML = `${who(bot[0], bot[1])}<small>move ${Math.ceil(ply / 2)} of ${Math.ceil(g.moves.length / 2)}${ply === g.moves.length ? ' · ' + esc(g.reason) : ''}</small>`;
  document.querySelectorAll('#moves span').forEach(s => s.classList.toggle('cur', +s.dataset.p === ply));
  const cur = document.querySelector('#moves span.cur'); if (cur) cur.scrollIntoView({ block: 'nearest' });
@@ -620,6 +742,8 @@ function drawBoard() {
 const go = p => { if (!selGame) return; ply = Math.max(0, Math.min(positions.length - 1, p)); drawBoard(); };
 $('bStart').onclick = () => go(0); $('bPrev').onclick = () => go(ply - 1); $('bNext').onclick = () => go(ply + 1); $('bEnd').onclick = () => go(1e9);
 $('bFlip').onclick = () => { flip = !flip; drawBoard(); };
+// Tooltips for the replay buttons (their text is in data-tip)
+document.querySelectorAll('.ctrl [data-tip]').forEach(el => { el.onmousemove = e => showTip(e, el.dataset.tip); el.onmouseleave = hideTip; el.addEventListener('click', hideTip); });
 $('moves').onclick = e => { const p = e.target.dataset && e.target.dataset.p; if (p) go(+p); };
 addEventListener('keydown', e => {
  if (!selGame || /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
@@ -628,6 +752,50 @@ addEventListener('keydown', e => {
 });
 $('gbody').onclick = e => { const tr = e.target.closest('tr'); if (!tr) return; const m = matches.find(x => x.key === selKey); const g = m && m.games.find(x => x.num === +tr.dataset.n); if (g) openGame(g, false); };
 ['fRes', 'fCol', 'fWhy'].forEach(id => $(id).onchange = renderGames);
+// Clicking a chart or table above filters the games list and opens the first game that matches.
+let gExtra = null; // a filter the selects can't express: { key: match, label, test(game) }
+function pickGames(res, col, why, extra) {
+ $('fRes').value = res || ''; $('fCol').value = col || ''; $('fWhy').value = why || ''; gExtra = extra || null;
+ renderGames();
+ const m = matches.find(x => x.key === selKey), tr = document.querySelector('#gbody tr');
+ const g = m && tr && m.games.find(x => x.num === +tr.dataset.n); if (g) openGame(g, false);
+ $('gamesSec').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+}
+$('fExtra').onclick = () => { gExtra = null; renderGames(); };
+// Tooltips for the panels: what the part under the mouse holds, and that a click shows those games.
+const curMatch = () => matches.find(x => x.key === selKey);
+function tipFor(gs, head) {
+ const w = gs.filter(g => g.r === 'w').length, d = gs.filter(g => g.r === 'd').length, l = gs.filter(g => g.r === 'l').length, n = gs.length;
+ const m = curMatch(), who = m ? esc(m.chalName) : 'challenger';
+ const sc = n ? ((w + d / 2) / n * 100).toFixed(0) + '%' : '–';
+ return `<b>${head}</b><br>${n} game${n === 1 ? '' : 's'}: <span style="color:var(--good)">${w} won</span> · ${d} drawn · <span style="color:var(--red)">${l} lost</span><br>${who} scored ${sc}<br><span style="opacity:.7">Click to show these games</span>`;
+}
+const panelTip = (id, fn) => { $(id).onmousemove = e => { const h = fn(e); if (h) showTip(e, h); else hideTip(); }; $(id).onmouseleave = hideTip; };
+panelTip('colours', e => {
+ const r = e.target.closest('.r'), m = curMatch(); if (!r || !m) return '';
+ const cw = r.dataset.col === 'w', res = e.target.dataset.res, gs = m.games.filter(g => g.chalWhite === cw && (!res || g.r === res));
+ const side = `${esc(m.chalName)} as ${cw ? 'white' : 'black'}`;
+ if (!res) return tipFor(gs, side);
+ const all = m.games.filter(g => g.chalWhite === cw).length, word = { w: 'wins', d: 'draws', l: 'losses' }[res];
+ return `<b>${side}: ${gs.length} ${word}</b><br>${all ? (gs.length / all * 100).toFixed(0) : 0}% of ${all} games with this colour<br><span style="opacity:.7">Click to show these games</span>`;
+});
+panelTip('reasons', e => { const r = e.target.closest('.r'), m = curMatch(); if (!r || !m) return '';
+ const gs = m.games.filter(g => g.reason.replace(/ \(.*$/, '') === r.dataset.why);
+ return tipFor(gs, `Ended by ${esc(r.dataset.why)} (${(gs.length / m.games.length * 100).toFixed(0)}% of games)`); });
+panelTip('lengths', e => { const a = e.target.dataset && e.target.dataset.a, m = curMatch(); if (a === undefined || !m) return '';
+ const lo = +a, hi = +e.target.dataset.b, gs = m.games.filter(g => { const n = Math.ceil(g.moves.length / 2); return n >= lo && n <= hi; });
+ return tipFor(gs, `${lo}\u2013${hi} moves`); });
+panelTip('opens', e => { const tr = e.target.closest('tr'), m = curMatch(); if (!tr || !m || !tr.dataset.k) return '';
+ const td = e.target.closest('td'), col = td && td.dataset.col, k = tr.dataset.k;
+ const gs = m.games.filter(g => g.moves.slice(0, 6).join(' ') === k && (!col || (col === 'w') === g.chalWhite));
+ return tipFor(gs, `${esc(tr.dataset.name)}${col ? ` \u00b7 ${esc(m.chalName)} as ${col === 'w' ? 'white' : 'black'}` : ''}`) + `<br><span style="opacity:.7;font-family:ui-monospace,monospace">${esc(k)}</span>`; });
+$('fExtra').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); gExtra = null; renderGames(); } };
+$('colours').onclick = e => { const r = e.target.closest('.r'); if (r) pickGames(e.target.dataset.res, r.dataset.col); };
+$('reasons').onclick = e => { const r = e.target.closest('.r'); if (r) pickGames('', '', r.dataset.why); };
+$('lengths').onclick = e => { const a = e.target.dataset && e.target.dataset.a; if (a === undefined) return; const lo = +a, hi = +e.target.dataset.b;
+ pickGames('', '', '', { key: selKey, label: lo + '–' + hi + ' moves', test: g => { const n = Math.ceil(g.moves.length / 2); return n >= lo && n <= hi; } }); };
+$('opens').onclick = e => { const tr = e.target.closest('tr'); if (!tr) return; const k = tr.dataset.k, td = e.target.closest('td');
+ pickGames('', td && td.dataset.col, '', { key: selKey, label: tr.dataset.name, test: g => g.moves.slice(0, 6).join(' ') === k }); };
 
 // ------------------------------------------------------------------ events
 document.addEventListener('mouseover', e => { const el = e.target.closest && e.target.closest('[data-v]'); if (el) showTip(e, vtip(el.dataset.v)); });
@@ -636,6 +804,26 @@ document.addEventListener('mouseout', e => { if (e.target.closest && e.target.cl
 $('matches').onclick = e => { const r = e.target.closest('.mrow'); if (!r) return; selKey = r.dataset.k; selGame = null; render(); $('detSec').scrollIntoView({ block: 'start' }); };
 $('matches').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { const r = e.target.closest('.mrow'); if (r) { e.preventDefault(); r.click(); } } };
 ['e0', 'e1', 'al', 'be'].forEach(id => $(id).oninput = render);
+// What the SPRT settings mean, with the values that are filled in right now.
+function sprtTip(k) {
+ const c = sprtCfg(), b = bounds(c), pct = x => (x * 100).toFixed(x < .01 ? 1 : 0) + '%', one = x => x > 0 ? '1 in ' + Math.round(1 / x) : '–';
+ const T = {
+  e0: `<b>Elo0: the "no gain" case (now ${c.e0})</b><br>If the challenger is really only ${c.e0} Elo better than the opponent (or worse), the change isn't worth keeping.<br>A match ends <span style="color:var(--red)">FAILED</span> when the games clearly point here.`,
+  e1: `<b>Elo1: the "real gain" case (now ${c.e1})</b><br>If the challenger is really at least ${c.e1} Elo better, the change is worth keeping.<br>A match ends <span style="color:var(--good)">PASSED</span> when the games clearly point here.<br><span style="opacity:.7">The closer Elo1 is to Elo0, the smaller the gains it can find, but the more games it needs: about 4\u00d7 as many when the gap is halved.</span>`,
+  al: `<b>\u03b1 (alpha): chance of a false PASSED (now ${c.a})</b><br>A change that really gains only ${c.e0} Elo still passes about ${pct(c.a)} of the time (${one(c.a)}).<br>Sets the PASSED line: LLR \u2265 ln((1\u2212\u03b2)/\u03b1) = <b>${b.hi.toFixed(2)}</b>.<br><span style="opacity:.7">Smaller: fewer bad changes slip through, but more games per match.</span>`,
+  be: `<b>\u03b2 (beta): chance of a false FAILED (now ${c.b})</b><br>A change that really gains ${c.e1} Elo still fails about ${pct(c.b)} of the time (${one(c.b)}).<br>Sets the FAILED line: LLR \u2264 ln(\u03b2/(1\u2212\u03b1)) = <b>${b.lo.toFixed(2)}</b>.<br><span style="opacity:.7">Smaller: fewer good changes thrown away, but more games per match.</span>`,
+ };
+ return T[k] + '<br><span style="opacity:.7">Changing it here only changes this page; the test itself uses settings.hpp.</span>';
+}
+document.querySelectorAll('.sprt [data-sp]').forEach(el => { el.onmousemove = e => showTip(e, sprtTip(el.dataset.sp)); el.onmouseleave = hideTip; });
+function sprtNow() {
+ const c = sprtCfg(), b = bounds(c);
+ $('sprtNow').innerHTML = `The SPRT asks after every game: do the results fit "${c.e1 >= 0 ? '+' : ''}${c.e1} Elo" better than "${c.e0 >= 0 ? '+' : ''}${c.e0} Elo"? `
+  + `It adds up the evidence as the LLR and stops at <b>PASSED</b> when the LLR reaches ${b.hi.toFixed(2)}, or at <b>FAILED</b> when it reaches ${b.lo.toFixed(2)}. `
+  + `With these settings a worthless change passes about ${(c.a * 100).toFixed(0)}% of the time, and a real +${c.e1} change fails about ${(c.b * 100).toFixed(0)}% of the time. `
+  + `PASSED tells you the change is worth keeping, not how big it is: use the Elo and its range for that. Hover a setting for more.`;
+}
+['e0', 'e1', 'al', 'be'].forEach(id => $(id).addEventListener('input', sprtNow)); sprtNow();
 async function addFiles(list) {
  let added = 0, bench = null;
  for (const f of list) {
@@ -644,12 +832,28 @@ async function addFiles(list) {
   const parts = (f.webkitRelativePath || f.name).split('/'); parts.pop();
   if (parts[0] === 'results') parts.shift();
   const folder = parts.join('/');
-  files[folder ? folder + '/' + f.name : f.name] = await f.text(); added++;
-  if (bench === null) bench = folder;
+  const key = folder ? folder + '/' + f.name : f.name;
+  files[key] = await f.text(); added++;
+  if (bench === null) bench = splitKey(key).bench;
  }
  if (added) { save(); curBench = bench; try { localStorage.setItem(STORE + '-bench', curBench); } catch (e) {} selKey = null; selGame = null; rebuild(); }
 }
 $('dir').onchange = e => { const list = [...e.target.files]; e.target.value = ''; addFiles(list); };
+$('tcSel').onchange = e => { curTc = e.target.value; try { localStorage.setItem(STORE + '-tc', curTc); } catch (er) {} selGame = null; rebuild(); };
+// Tooltips for the time-control table: the full result of that match at that time control.
+$('tcTable').onmousemove = e => {
+ const td = e.target.closest('td.c'); if (!td || e.target.closest('[data-v]')) { if (!e.target.closest('[data-v]')) hideTip(); return; }
+ const m = byTc[td.dataset.t] && byTc[td.dataset.t][td.dataset.k]; if (!m) { hideTip(); return; }
+ let w = 0, d = 0, l = 0; m.games.forEach(g => g.r === 'w' ? w++ : g.r === 'd' ? d++ : l++);
+ const s = stats(w, d, l), c = sprtCfg(), b = bounds(c), L = llr(w, d, l, c);
+ const v = L >= b.hi ? '<span style="color:var(--good)">PASSED</span>: ' + esc(m.chalName) + ` is at least ${c.e1} Elo better` : L <= b.lo ? '<span style="color:var(--red)">FAILED</span>: ' + esc(m.chalName) + ` is not better than ${c.e0} Elo` : 'Still open: needs more games to decide';
+ const elo = s.ok ? `<b>${fmt(s.elo)} Elo</b> for ${esc(m.chalName)} (95% range ${fmtB(s.lo)} to ${fmtB(s.hi)})`
+  : `<b>No Elo estimate</b>: ${s.n < 2 ? 'too few games' : w === s.n ? esc(m.chalName) + ' won every game' : l === s.n ? esc(m.chalName) + ' lost every game' : 'every game had the same result'}, so the gap can't be measured yet`;
+ const others = tcs.filter(t => t !== td.dataset.t && byTc[t][td.dataset.k]).map(t => { const o = byTc[t][td.dataset.k]; let a = 0, dd = 0, z = 0; o.games.forEach(g => g.r === 'w' ? a++ : g.r === 'd' ? dd++ : z++); const so = stats(a, dd, z); return `${esc(tcText(t))}: ${so.ok ? fmt(so.elo) : 'n/a'} (${so.n} games)`; });
+ showTip(e, `<b>${esc(m.chalName)} vs ${esc(m.oppName)}</b> · ${esc(tcText(td.dataset.t))}<br>${elo}<br>${s.n} games: <span style="color:var(--good)">${w} won</span> · ${d} drawn · <span style="color:var(--red)">${l} lost</span> · score ${(s.score * 100).toFixed(0)}%<br>SPRT: LLR ${L.toFixed(2)} of ${b.lo.toFixed(2)} … ${b.hi.toFixed(2)}<br>${v}` + (others.length ? `<br><span style="opacity:.7">Other time controls: ${others.join(' · ')}</span>` : '') + `<br><span style="opacity:.7">Click to open this match at ${esc(tcText(td.dataset.t))}</span>`);
+};
+$('tcTable').onmouseleave = hideTip;
+$('tcTable').onclick = e => { const td = e.target.closest('td.c'); if (!td) return; curTc = td.dataset.t; selKey = td.dataset.k; selGame = null; try { localStorage.setItem(STORE + '-tc', curTc); } catch (er) {} rebuild(); $('detSec').scrollIntoView({ block: 'start' }); };
 $('bench').onchange = e => { curBench = e.target.value; try { localStorage.setItem(STORE + '-bench', curBench); } catch (er) {} selKey = null; selGame = null; rebuild(); };
 $('file').onchange = e => { const list = [...e.target.files]; e.target.value = ''; addFiles(list); }; // copy first: clearing the input empties its file list
 $('clear').onclick = () => { files = {}; save(); selKey = null; selGame = null; rebuild(); };

@@ -56,18 +56,44 @@ inline const std::vector<Version> VERSIONS = {
     // { "dev", "" },                 // the code in your folder right now
 };
 
-// --- How both sides play ---------------------------------------------------------------------
-// Both engines always get exactly the same settings.
-//   MOVE_TIME_MS > 0 : iterative deepening with this much time per move (like Lichess play)
-//   MOVE_TIME_MS = 0 : fixed depth FIXED_DEPTH (same games whether your PC is busy or not)
-// Short times give many games quickly; most improvements also show at 100-200 ms per move.
-inline constexpr int MOVE_TIME_MS = 100;
-inline constexpr int FIXED_DEPTH = 5;
+// --- How both sides play: time controls -----------------------------------------------------
+// Both engines always get exactly the same settings. Every match is played at each time control
+// in this list, in this order (put the shortest first). Each time control has its own subfolder
+// in the results (e.g. results/<RUN_FOLDER>/100ms/), so games at different times are never mixed.
+//   { 100 }            100 ms per move, iterative deepening (like Lichess play)
+//   { 0, 5 }           fixed depth 5: the same games whether your PC is busy or not
+//   { 1000, 0, 200 }   1 s per move, at most 200 games per match here (instead of GAMES)
+// Cost: a game at 1000 ms takes about 10 times as long as at 100 ms. A gain often shrinks at
+// longer times, so a change that only wins at 100 ms may not be worth keeping.
+struct TimeControl {
+    int moveTimeMs;     // time per move in ms; 0 = fixed depth
+    int depth = 0;      // the fixed depth when moveTimeMs = 0
+    int maxGames = 0;   // games per match at this time control; 0 = GAMES
+};
+
+inline const int TIME_CONTROL_GAMES = 150;
+
+inline const std::vector<TimeControl> TIME_CONTROLS = {
+    { 100, 0, TIME_CONTROL_GAMES },   // 100 ms per move, at most TIME_CONTROL_GAMES games per match
+    { 200, 0, TIME_CONTROL_GAMES },   // 200 ms per move, at most TIME_CONTROL_GAMES games per match
+    // { 300 },
+    // { 1000, 0, 200 },
+};
+
+// Which matches are played again at the next time control in the list:
+//   Continue::All        every match
+//   Continue::NotFailed  every match except those that FAILED at the time control before
+//   Continue::Passed     only matches that PASSED at the time control before (saves the most time)
+// "Passed" means the first version of the match was shown to be better (see SPRT below), so
+// this needs USE_SPRT = true; without it every match is played again.
+enum class Continue { All, NotFailed, Passed };
+inline constexpr Continue CONTINUE_WITH = Continue::All;
 
 // --- Games ----------------------------------------------------------------------------------
 // Maximum number of games per match (use an even number: every opening is played twice,
 // once with each colour). Rough precision (95%):  200 games ~ +-40 Elo,  800 games ~ +-20 Elo.
-inline constexpr int GAMES = 36; //400;
+// A time control can set its own maximum (see TIME_CONTROLS above).
+inline constexpr int GAMES = 400;
 
 // Games played at the same time. Each game uses 2 engine processes, but only one thinks at a
 // time, so this can be about the number of CPU cores. More than that makes timed games weaker
@@ -96,10 +122,13 @@ inline constexpr double SPRT_BETA = 0.05;  // chance to miss a real improvement 
 // Subfolder of comparetest/results for this bench. Use a new name to keep a bench separate
 // (e.g. "2026-12-22 pp vs old versions"), or the same name to continue and add to an earlier one.
 // "" = the results folder itself. Load that folder's files into viewer.html to see the bench.
-inline const std::string RUN_FOLDER = "";
+inline const std::string RUN_FOLDER = "general_compares";
 
-// Every game is written to comparetest/results/<RUN_FOLDER>/<name>@<commit>-vs-<name>@<commit>_games.txt and
-// a summary line to ..._results.csv. With RESUME on, starting the program again continues where
+// Every game is written to
+//   comparetest/results/<RUN_FOLDER>/<time control>/<name>@<commit>-vs-<name>@<commit>_games.txt
+// and a summary line to ..._results.csv (<time control> is e.g. 100ms or depth5). Games played
+// before time controls existed stay where they are and are continued there.
+// With RESUME on, starting the program again continues where
 // it stopped (Ctrl+C is fine). Different code gets a different commit and so a fresh file; to
 // replay the same versions from scratch, delete the file. ("working" = ref "", whatever is in
 // your folder: change the challenger's name when you change that code.)

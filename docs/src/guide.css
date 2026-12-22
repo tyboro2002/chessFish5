@@ -68,3 +68,11 @@ figcaption { font-size: 8.8pt; color: #5b6069; margin-top: 4pt; }
 .cover .toc div { break-inside: avoid; padding: 3pt 0; border-bottom: 0.6pt solid #e1e3e6; }
 .cover .toc b { color: #e3261c; display: inline-block; width: 16pt; }
 .cover .meta { font-size: 8.8pt; color: #6b7380; margin-top: 10pt; }
+
+/* terminal transcript: <pre class="term"> with <b> for what you type */
+pre.term { background: #0d0e10; color: #d5d7db; border-left: 3pt solid #e3261c; }
+pre.term b { color: #ff8a80; font-weight: 700; }
+pre.term i { color: #8a9099; font-style: normal; }
+.cover pre.term { font-size: 8.6pt; margin-top: 16pt; }
+.part { font-size: 9pt; letter-spacing: 0.12em; text-transform: uppercase; color: #e3261c; font-weight: 700; margin-bottom: 2pt; }
+svg.diagram { width: 100%; height: auto; display: block; margin: 6pt 0 4pt; }

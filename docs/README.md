@@ -7,6 +7,7 @@ One PDF guide per part of the project. The PDFs are made from editable sources i
 |---|---|---|
 | `pdf/EloTest.pdf` | `src/EloTest.html` | ChessFishEloTest and `elotest/viewer.html` |
 | `pdf/CompareTest.pdf` | `src/CompareTest.html` | ChessFishCompareTest and `comparetest/viewer.html` |
+| `pdf/UCIEngine.pdf` | `src/UCIEngine.html` | ChessFish5UCI: using it (part 1) and how it is built (part 2) |
 
 ## Changing a guide
 
@@ -38,6 +39,8 @@ The guides are plain HTML with a shared style (`src/guide.css`). Copy what you n
 <div class="tip"><p>Grey box: a tip.</p></div>
 
 <pre>a block of code or console output</pre>
+<pre class="term"><b>typed by you</b>
+engine output</pre>       <!-- dark terminal block -->
 
 <table>
 <tr><th>Setting</th><th>What it does</th></tr>

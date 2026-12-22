@@ -2,8 +2,10 @@
 // Elo difference. Build target: ChessFishCompareTest. Settings: settings.hpp.
 //
 // Versions are Git tags/branches/commits, built on demand into versions/chessfish-<name> by
-// comparetest/build_version.sh. Both sides are UCI programs, so they are treated exactly the same. Your own move generator referees: it checks every move,
-// detects mate, stalemate and the draw rules, and scores the game.
+// comparetest/build_version.sh. Both sides are UCI programs, so they are treated exactly the same.
+// Your own move generator referees: it checks every move, detects mate, stalemate and the draw
+// rules, and scores the game. Every match is played at each time control in TIME_CONTROLS; each
+// time control has its own results subfolder (100ms/, depth5/, ...).
 #include <atomic>
 #include <cstdlib>
 #include <cctype>
@@ -99,7 +101,16 @@ static double Llr(const Tally &t) {
     if (n < 2) return 0.0;
     double m = (t.wins + 0.5 * t.draws) / n;
     double var = (t.wins * (1 - m) * (1 - m) + t.draws * (0.5 - m) * (0.5 - m) + t.losses * m * m) / n;
-    if (var <= 1e-9) return 0.0;
+    if (var <= 1e-9) {
+        // Every game had the same result (e.g. 12 wins out of 12): the spread is zero and the
+        // formula can't be used. Add one virtual draw (all wins or all losses) or one virtual win
+        // and loss (all draws), so it still gives a finite answer.
+        Tally t2 = t;
+        if (t.draws == n) { t2.wins++; t2.losses++; } else t2.draws++;
+        int n2 = t2.games();
+        m = (t2.wins + 0.5 * t2.draws) / n2;
+        var = (t2.wins * (1 - m) * (1 - m) + t2.draws * (0.5 - m) * (0.5 - m) + t2.losses * m * m) / n2;
+    }
     double s0 = EloToScore(SPRT_ELO0), s1 = EloToScore(SPRT_ELO1);
     return n * (s1 - s0) * (2 * m - s0 - s1) / (2 * var);
 }
@@ -112,9 +123,10 @@ static std::string Summary(const Tally &t) {
     double score = t.games() ? 100.0 * (t.wins + 0.5 * t.draws) / t.games() : 0.0;
     // very lopsided scores give range ends that mean nothing exact: show them as beyond +-1000
     auto bound = [](double x) { char b[24]; if (std::fabs(x) >= 1000) std::snprintf(b, sizeof b, x > 0 ? "> +1000" : "< -1000"); else std::snprintf(b, sizeof b, "%+.0f", x); return std::string(b); };
-    if (EloDiff(t, elo, lo, hi))
+    if (EloDiff(t, elo, lo, hi)) {
+        if (std::fabs(elo) < 0.5) elo = 0; // no "-0"
         std::snprintf(buf, sizeof buf, "+%d =%d -%d  score %.1f%%  Elo %+.0f (95%%: %s to %s)", t.wins, t.draws, t.losses, score, elo, bound(lo).c_str(), bound(hi).c_str());
-    else
+    } else
         std::snprintf(buf, sizeof buf, "+%d =%d -%d  score %.1f%%  Elo n/a yet", t.wins, t.draws, t.losses, score);
     std::string s = buf;
     if (USE_SPRT) { std::snprintf(buf, sizeof buf, "  LLR %.2f [%.2f, %.2f]", Llr(t), LlrLower(), LlrUpper()); s += buf; }
@@ -213,16 +225,27 @@ static std::vector<std::pair<std::string, std::string>> ParseOptions(const std::
     return out;
 }
 
-// Start an engine process and set it up for the configured way of playing (and its own options)
+// ---------------------------------------------------------------- time controls
+// Folder name of a time control: "100ms" or "depth5"
+static std::string TcLabel(const TimeControl &tc) {
+    return tc.moveTimeMs > 0 ? std::to_string(tc.moveTimeMs) + "ms" : "depth" + std::to_string(tc.depth);
+}
+static std::string TcText(const TimeControl &tc) {
+    return tc.moveTimeMs > 0 ? std::to_string(tc.moveTimeMs) + " ms per move" : "fixed depth " + std::to_string(tc.depth);
+}
+static int TcGames(const TimeControl &tc) { return tc.maxGames > 0 ? tc.maxGames : GAMES; }
+static TimeControl g_tc{100}; // the time control being played now
+
+// Start an engine process and set it up for the current time control (and its own options)
 static bool SetUpEngine(UciProcess &e, const std::string &options) {
     e.send("uci");
     if (e.waitFor("uciok", 10000).empty()) return false;
-    if (MOVE_TIME_MS > 0) {
+    if (g_tc.moveTimeMs > 0) {
         e.send("setoption name Engine value MinimaxIterative");
         e.send("setoption name Depth value 20");
     } else {
         e.send("setoption name Engine value Minimax");
-        e.send("setoption name Depth value " + std::to_string(FIXED_DEPTH));
+        e.send("setoption name Depth value " + std::to_string(g_tc.depth));
     }
     for (auto &[k, v] : ParseOptions(options)) e.send("setoption name " + k + " value " + v); // after the defaults, so they win
     e.send("isready");
@@ -230,9 +253,9 @@ static bool SetUpEngine(UciProcess &e, const std::string &options) {
 }
 
 static std::string Go() {
-    return MOVE_TIME_MS > 0 ? "go movetime " + std::to_string(MOVE_TIME_MS) : "go depth " + std::to_string(FIXED_DEPTH);
+    return g_tc.moveTimeMs > 0 ? "go movetime " + std::to_string(g_tc.moveTimeMs) : "go depth " + std::to_string(g_tc.depth);
 }
-static int MoveTimeout() { return MOVE_TIME_MS > 0 ? MOVE_TIME_MS * 3 + 10000 : 300000; }
+static int MoveTimeout() { return g_tc.moveTimeMs > 0 ? g_tc.moveTimeMs * 3 + 10000 : 300000; }
 
 // ---------------------------------------------------------------- one game
 enum class Outcome { CurrentWin, Draw, CurrentLoss };
@@ -303,11 +326,45 @@ static fs::path RunDir() {
     fs::path dir = RESULTS_DIR.empty() ? fs::path(".") : fs::path(RESULTS_DIR);
     return RUN_FOLDER.empty() ? dir : dir / RUN_FOLDER;
 }
-static fs::path ResultsFile(const Prepared &a, const Prepared &b, const std::string &ending) {
-    fs::path dir = RunDir();
+static std::string PairName(const Prepared &a, const Prepared &b) { return FileSafe(a.id) + "-vs-" + FileSafe(b.id); }
+
+// Time control written in a match's _results.csv (last line), e.g. "100ms"; "" if there is none
+static std::string TcInCsv(const fs::path &csv) {
+    std::ifstream in(csv);
+    std::string line, head, last;
+    std::getline(in, head);
+    while (std::getline(in, line)) if (!line.empty() && line != "\r") last = line;
+    if (last.empty()) return "";
+    // columns: time,challenger,opponent,move_ms,depth,...
+    std::vector<std::string> f; std::string cur; bool q = false;
+    for (char c : last) { if (c == '"') q = !q; else if (c == ',' && !q) { f.push_back(cur); cur.clear(); } else cur += c; }
+    f.push_back(cur);
+    if (f.size() < 5) return "";
+    try {
+        int ms = std::stoi(f[3]), depth = std::stoi(f[4]);
+        return ms > 0 ? std::to_string(ms) + "ms" : "depth" + std::to_string(depth);
+    } catch (...) { return ""; }
+}
+
+// The folder for a match's files at the current time control: <RUN_FOLDER>/<time control>/.
+// Games played before time controls existed are directly in <RUN_FOLDER>/. Such a match is
+// continued there if it was played at this time control: its _results.csv says which one; a
+// match without one counts as the first time control in TIME_CONTROLS.
+static fs::path MatchDir(const Prepared &a, const Prepared &b, bool *legacyOut = nullptr) {
+    const std::string pair = PairName(a, b), label = TcLabel(g_tc);
+    fs::path dir = RunDir() / label;
+    if (legacyOut) *legacyOut = false;
+    if (!fs::exists(dir / (pair + "_games.txt")) && fs::exists(RunDir() / (pair + "_games.txt"))) {
+        std::string old = TcInCsv(RunDir() / (pair + "_results.csv"));
+        if (old.empty()) old = TcLabel(TIME_CONTROLS.front());
+        if (old == label) { dir = RunDir(); if (legacyOut) *legacyOut = true; }
+    }
     std::error_code ec;
     fs::create_directories(dir, ec);
-    return dir / (FileSafe(a.id) + "-vs-" + FileSafe(b.id) + "_" + ending);
+    return dir;
+}
+static fs::path ResultsFile(const Prepared &a, const Prepared &b, const std::string &ending) {
+    return MatchDir(a, b) / (PairName(a, b) + "_" + ending);
 }
 
 // Games already played (by game number), so a restarted test skips them
@@ -331,9 +388,16 @@ static std::map<int, Outcome> PreviousGames(const fs::path &file, const std::str
 // ---------------------------------------------------------------- one match
 // Plays (or continues) one match of up to GAMES games: `chal` against `opp`. Returns the score
 // from chal's point of view; `verdict` gets the SPRT outcome.
-static Tally PlayMatch(const Prepared &chal, const Prepared &opp, std::string &verdict) {
-    std::cout << "  " << chal.id << " vs " << opp.id << "\n";
-    const fs::path gamesPath = ResultsFile(chal, opp, "games.txt");
+enum class Verdict { Passed, Failed, Open };
+static Tally PlayMatch(const Prepared &chal, const Prepared &opp, std::string &verdict, Verdict &kind) {
+    std::cout << "  " << chal.id << " vs " << opp.id << ", " << TcText(g_tc) << "\n";
+    bool legacy = false;
+    const fs::path dir = MatchDir(chal, opp, &legacy);
+    const fs::path gamesPath = dir / (PairName(chal, opp) + "_games.txt");
+    const bool csvExisted = fs::exists(dir / (PairName(chal, opp) + "_results.csv"));
+    if (legacy) std::cout << "  (continuing the games played before time controls existed, in " << gamesPath.parent_path().string() << ")\n";
+    const int maxGames = TcGames(g_tc);
+    kind = Verdict::Open;
     std::map<int, Outcome> done = RESUME ? PreviousGames(gamesPath, chal.name) : std::map<int, Outcome>{};
     Tally tally;
     for (auto &[g, o] : done) (o == Outcome::CurrentWin ? tally.wins : o == Outcome::Draw ? tally.draws : tally.losses)++;
@@ -346,8 +410,8 @@ static Tally PlayMatch(const Prepared &chal, const Prepared &opp, std::string &v
     auto decided = [&]() -> bool {
         if (!USE_SPRT) return false;
         double llr = Llr(tally);
-        if (llr >= LlrUpper()) { verdict = "PASSED: " + chal.name + " is better than " + opp.name; return true; }
-        if (llr <= LlrLower()) { verdict = "FAILED: " + chal.name + " is not better than " + opp.name; return true; }
+        if (llr >= LlrUpper()) { verdict = "PASSED: " + chal.name + " is better than " + opp.name; kind = Verdict::Passed; return true; }
+        if (llr <= LlrLower()) { verdict = "FAILED: " + chal.name + " is not better than " + opp.name; kind = Verdict::Failed; return true; }
         return false;
     };
     if (decided()) stop = true;
@@ -363,7 +427,7 @@ static Tally PlayMatch(const Prepared &chal, const Prepared &opp, std::string &v
         }
         while (!stop) {
             int g = next++;
-            if (g >= GAMES) break;
+            if (g >= maxGames) break;
             if (done.count(g + 1)) continue;
             const std::string &opening = OPENINGS.empty() ? std::string() : OPENINGS[(g / 2) % OPENINGS.size()];
             bool currentWhite = (g % 2 == 0);
@@ -392,14 +456,16 @@ static Tally PlayMatch(const Prepared &chal, const Prepared &opp, std::string &v
     if (verdict.empty()) verdict = USE_SPRT ? "not decided yet: play more games (raise GAMES) for a clear answer" : "done";
     std::cout << "  => " << Summary(tally) << "\n  => " << verdict << "\n";
 
-    if (playedNow == 0) return tally;
-    fs::path csvPath = ResultsFile(chal, opp, "results.csv");
+    // A rerun that plays nothing writes no summary, except for a match from before time controls
+    // without one: that line records which time control its games were played at.
+    if (playedNow == 0 && !(legacy && !csvExisted)) return tally;
+    fs::path csvPath = dir / (PairName(chal, opp) + "_results.csv");
     bool header = !fs::exists(csvPath);
     std::ofstream csv(csvPath, std::ios::app);
     if (header) csv << "time,challenger,opponent,move_ms,depth,games,wins,draws,losses,elo,elo_low95,elo_high95,verdict\n";
     double elo = 0, lo = 0, hi = 0;
     bool ok = EloDiff(tally, elo, lo, hi);
-    csv << Now() << ",\"" << chal.id << "\",\"" << opp.id << "\"," << MOVE_TIME_MS << ',' << (MOVE_TIME_MS > 0 ? 0 : FIXED_DEPTH) << ','
+    csv << Now() << ",\"" << chal.id << "\",\"" << opp.id << "\"," << g_tc.moveTimeMs << ',' << (g_tc.moveTimeMs > 0 ? 0 : g_tc.depth) << ','
         << tally.games() << ',' << tally.wins << ',' << tally.draws << ',' << tally.losses << ',';
     if (ok) csv << std::lround(elo) << ',' << std::lround(lo) << ',' << std::lround(hi);
     else csv << ",,";
@@ -470,14 +536,37 @@ static std::vector<double> Ranking(size_t n, const std::vector<Played> &ms) {
 }
 
 // ---------------------------------------------------------------- main
+static void PrintRanking(const std::vector<Prepared> &versions, const std::vector<Played> &played) {
+    std::vector<double> r = Ranking(versions.size(), played);
+    std::vector<int> order;
+    for (size_t v = 0; v < versions.size(); ++v) {
+        bool any = false; for (auto &p : played) any |= (size_t)p.a == v || (size_t)p.b == v;
+        if (any) order.push_back((int)v);
+    }
+    std::sort(order.begin(), order.end(), [&](int x, int y) { return r[x] > r[y]; });
+    std::cout << "Ranking (Elo relative to " << versions[0].name << ", from all matches at this time control):\n";
+    for (size_t i = 0; i < order.size(); ++i) {
+        int games = 0; for (auto &p : played) if (p.a == order[i] || p.b == order[i]) games += p.t.games();
+        std::printf("  %zu. %-12s %+6.0f   (%d games)\n", i + 1, versions[order[i]].name.c_str(), r[order[i]] - r[0], games);
+    }
+}
+
 int main() {
     if (VERSIONS.size() < 2) { std::cerr << "Put at least two versions in VERSIONS in comparetest/settings.hpp.\n"; return 1; }
+    if (TIME_CONTROLS.empty()) { std::cerr << "Put at least one time control in TIME_CONTROLS in comparetest/settings.hpp.\n"; return 1; }
     const bool robin = MODE == Mode::RoundRobin;
     std::cout << "Results folder: " << RunDir().string() << "\n";
+    std::string tcs;
+    for (size_t i = 0; i < TIME_CONTROLS.size(); ++i)
+        tcs += (i ? ", then " : "") + TcText(TIME_CONTROLS[i]) + (TIME_CONTROLS[i].maxGames > 0 ? " (up to " + std::to_string(TIME_CONTROLS[i].maxGames) + " games)" : "");
     std::cout << "ChessFish5 compare test: " << (robin ? "round robin, every version against every other" : "gauntlet, " + VERSIONS[0].name + " against each other version") << "\n"
-              << "Both sides: " << (MOVE_TIME_MS > 0 ? std::to_string(MOVE_TIME_MS) + " ms per move" : "fixed depth " + std::to_string(FIXED_DEPTH))
-              << ", up to " << GAMES << " games per match, " << CONCURRENCY << " at a time"
+              << "Time controls: " << tcs << "\n"
+              << "Up to " << GAMES << " games per match, " << CONCURRENCY << " at a time"
               << (USE_SPRT ? ", stops early when clear (SPRT " + std::to_string((int)SPRT_ELO0) + " vs " + std::to_string((int)SPRT_ELO1) + " Elo)" : "") << "\n";
+    if (TIME_CONTROLS.size() > 1) {
+        if (!USE_SPRT || CONTINUE_WITH == Continue::All) std::cout << "Every match is played at every time control.\n";
+        else std::cout << "At each next time control only the matches that " << (CONTINUE_WITH == Continue::Passed ? "PASSED" : "did not FAIL") << " at the one before are played.\n";
+    }
 
     // Build or find every version once
     std::vector<Prepared> versions;
@@ -499,35 +588,66 @@ int main() {
         for (size_t b = a + 1; b < versions.size(); ++b)
             if (robin || a == 0) pairs.push_back({(int)a, (int)b});
 
-    std::vector<std::string> finalLines;
-    std::vector<Played> played;
-    for (size_t m = 0; m < pairs.size(); ++m) {
-        const Prepared &a = versions[pairs[m].first], &b = versions[pairs[m].second];
-        std::cout << "\n=== [" << m + 1 << "/" << pairs.size() << "] " << a.name << " vs " << b.name << "\n";
-        if (!a.ok || !b.ok) { finalLines.push_back(a.name + " vs " + b.name + ": skipped, " + (a.ok ? b.name : a.name) + " is not available"); continue; }
-        std::string verdict;
-        Tally t = PlayMatch(a, b, verdict);
-        finalLines.push_back(a.name + " vs " + b.name + ": " + Summary(t) + "  -> " + verdict);
-        played.push_back({pairs[m].first, pairs[m].second, t});
+    // Per time control: the summary lines, the matches played (for the ranking) and each match's
+    // verdict and Elo (for deciding what plays at the next time control, and the final table)
+    struct TcResult { std::vector<std::string> lines; std::vector<Played> played; std::map<int, Verdict> verdict; std::map<int, std::string> cell; };
+    std::vector<TcResult> results(TIME_CONTROLS.size());
+    for (size_t t = 0; t < TIME_CONTROLS.size(); ++t) {
+        g_tc = TIME_CONTROLS[t];
+        std::cout << "\n######## Time control " << t + 1 << "/" << TIME_CONTROLS.size() << ": " << TcText(g_tc)
+                  << ", up to " << TcGames(g_tc) << " games per match  (folder " << TcLabel(g_tc) << ")\n";
+        TcResult &res = results[t];
+        for (size_t m = 0; m < pairs.size(); ++m) {
+            const Prepared &a = versions[pairs[m].first], &b = versions[pairs[m].second];
+            std::cout << "\n=== [" << m + 1 << "/" << pairs.size() << "] " << a.name << " vs " << b.name << "  (" << TcText(g_tc) << ")\n";
+            if (!a.ok || !b.ok) { res.lines.push_back(a.name + " vs " + b.name + ": skipped, " + (a.ok ? b.name : a.name) + " is not available"); continue; }
+            if (t > 0 && USE_SPRT && CONTINUE_WITH != Continue::All) {
+                auto it = results[t - 1].verdict.find((int)m);
+                bool go = it != results[t - 1].verdict.end() &&
+                          (CONTINUE_WITH == Continue::Passed ? it->second == Verdict::Passed : it->second != Verdict::Failed);
+                if (!go) {
+                    std::string why = it == results[t - 1].verdict.end() ? "not played" : it->second == Verdict::Failed ? "FAILED" : "not PASSED";
+                    std::cout << "  skipped: " << why << " at " << TcText(TIME_CONTROLS[t - 1]) << "\n";
+                    res.lines.push_back(a.name + " vs " + b.name + ": skipped (" + why + " at " + TcText(TIME_CONTROLS[t - 1]) + ")");
+                    continue;
+                }
+            }
+            std::string verdict;
+            Verdict kind;
+            Tally tl = PlayMatch(a, b, verdict, kind);
+            res.lines.push_back(a.name + " vs " + b.name + ": " + Summary(tl) + "  -> " + verdict);
+            res.played.push_back({pairs[m].first, pairs[m].second, tl});
+            res.verdict[(int)m] = kind;
+            double elo, lo, hi;
+            char buf[64];
+            if (EloDiff(tl, elo, lo, hi)) std::snprintf(buf, sizeof buf, "%+.0f %s", std::fabs(elo) < 0.5 ? 0.0 : elo, kind == Verdict::Passed ? "P" : kind == Verdict::Failed ? "F" : " ");
+            else std::snprintf(buf, sizeof buf, "n/a %s", kind == Verdict::Passed ? "P" : kind == Verdict::Failed ? "F" : " ");
+            res.cell[(int)m] = buf;
+        }
     }
 
     std::cout << "\n================ Summary ================\n";
-    for (auto &l : finalLines) std::cout << l << "\n";
-    if (versions.size() > 2 && !played.empty()) {
-        // ranking over all versions that played, relative to the first one
-        std::vector<double> r = Ranking(versions.size(), played);
-        std::vector<int> order;
-        for (size_t v = 0; v < versions.size(); ++v) {
-            bool any = false; for (auto &p : played) any |= (size_t)p.a == v || (size_t)p.b == v;
-            if (any) order.push_back((int)v);
-        }
-        std::sort(order.begin(), order.end(), [&](int x, int y) { return r[x] > r[y]; });
-        std::cout << "\nRanking (Elo relative to " << versions[0].name << ", from all matches together):\n";
-        for (size_t i = 0; i < order.size(); ++i) {
-            int games = 0; for (auto &p : played) if (p.a == order[i] || p.b == order[i]) games += p.t.games();
-            std::printf("  %zu. %-12s %+6.0f   (%d games)\n", i + 1, versions[order[i]].name.c_str(), r[order[i]] - r[0], games);
+    for (size_t t = 0; t < TIME_CONTROLS.size(); ++t) {
+        if (TIME_CONTROLS.size() > 1) std::cout << "\n--- " << TcText(TIME_CONTROLS[t]) << "\n";
+        for (auto &l : results[t].lines) std::cout << l << "\n";
+        if (versions.size() > 2 && !results[t].played.empty()) { std::cout << "\n"; PrintRanking(versions, results[t].played); }
+    }
+    if (TIME_CONTROLS.size() > 1) {
+        // one line per match, one column per time control: does the gain hold at longer times?
+        std::cout << "\nElo difference per time control (P = PASSED, F = FAILED, - = not played):\n";
+        std::printf("  %-22s", "match");
+        for (auto &tc : TIME_CONTROLS) std::printf(" %10s", TcLabel(tc).c_str());
+        std::printf("\n");
+        for (size_t m = 0; m < pairs.size(); ++m) {
+            std::string name = versions[pairs[m].first].name + " vs " + versions[pairs[m].second].name;
+            std::printf("  %-22s", name.c_str());
+            for (size_t t = 0; t < TIME_CONTROLS.size(); ++t) {
+                auto it = results[t].cell.find((int)m);
+                std::printf(" %10s", it == results[t].cell.end() ? "-" : it->second.c_str());
+            }
+            std::printf("\n");
         }
     }
-    std::cout << "Games are in " << RunDir().string() << " (open comparetest/viewer.html and add that folder's files)\n";
+    std::cout << "\nGames are in " << RunDir().string() << " (open comparetest/viewer.html and add that folder)\n";
     return 0;
 }

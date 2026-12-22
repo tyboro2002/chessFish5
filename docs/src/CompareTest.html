@@ -59,12 +59,13 @@
 <div class="section">
 <h2>3 · How a match runs</h2>
 <ol class="steps">
-<li><b>Each game starts two engine processes</b>, one per version, and talks to them through UCI. Both get exactly the same settings: either iterative deepening with <code>MOVE_TIME_MS</code> per move, or a fixed depth <code>FIXED_DEPTH</code> when <code>MOVE_TIME_MS = 0</code>. A version's <code>options</code> are sent after these defaults.</li>
+<li><b>Each game starts two engine processes</b>, one per version, and talks to them through UCI. Both get exactly the same settings: the current <b>time control</b> from <code>TIME_CONTROLS</code>, either iterative deepening with a fixed time per move or a fixed depth. A version's <code>options</code> are sent after these defaults.</li>
 <li><b>The test program itself is the referee.</b> It keeps the board with ChessFish5's own move generator and decides when the game is over: checkmate, stalemate, threefold repetition, the 50-move rule, insufficient material, or a draw at <code>MAX_PLIES</code> half-moves ("move limit").</li>
 <li><b>Openings.</b> Each game starts from a line in <code>OPENINGS</code>. Every opening is played twice with the colours swapped, so the result doesn't depend on who got the better openings.</li>
 <li><b>Several games at once.</b> <code>CONCURRENCY</code> games are played in parallel. Only one engine thinks per game at a time, so about one game per CPU core is fine.</li>
 <li><b>Every finished game is written</b> to the match's games file straight away, and the console shows the running score.</li>
-<li><b>The match stops</b> when <code>GAMES</code> games are played, or earlier when the SPRT is decided (section 8).</li>
+<li><b>The match stops</b> when <code>GAMES</code> games are played (or the time control's own maximum), or earlier when the SPRT is decided (section 8).</li>
+<li><b>Then the next time control.</b> When all matches are done at the first time control, they are played again at the second one, and so on. With <code>CONTINUE_WITH</code> only the matches that passed go on (section 5).</li>
 </ol>
 
 <h3>Reading a game line</h3>
@@ -119,8 +120,8 @@ sudo apt install cmake g++ git</pre>
 <tr><th style="width:30%">Setting</th><th>What it does</th></tr>
 <tr><td><code>MODE</code></td><td><code>Mode::Gauntlet</code> (first version against the others) or <code>Mode::RoundRobin</code> (everyone against everyone).</td></tr>
 <tr><td><code>VERSIONS</code></td><td>The versions that play: <code>{ name, ref, label, options }</code>, see below.</td></tr>
-<tr><td><code>MOVE_TIME_MS</code></td><td>&gt; 0: iterative deepening with this many ms per move (100 is a good default). 0: fixed depth.</td></tr>
-<tr><td><code>FIXED_DEPTH</code></td><td>Depth used when <code>MOVE_TIME_MS = 0</code>. Fixed depth gives the same games whether the PC is busy or not, but ignores speed improvements.</td></tr>
+<tr><td><code>TIME_CONTROLS</code></td><td>The time controls to play, in order (shortest first). Each entry is <code>{ ms per move, depth, max games }</code>: <code>{ 100 }</code> = 100 ms per move; <code>{ 0, 5 }</code> = fixed depth 5; <code>{ 1000, 0, 200 }</code> = 1 s per move, at most 200 games per match. Each gets its own results subfolder (<code>100ms</code>, <code>depth5</code>, …).</td></tr>
+<tr><td><code>CONTINUE_WITH</code></td><td>Which matches are played again at the next time control: <code>Continue::All</code>, <code>Continue::NotFailed</code> (all except FAILED) or <code>Continue::Passed</code> (only PASSED; saves the most time). Needs <code>USE_SPRT</code>.</td></tr>
 <tr><td><code>GAMES</code></td><td>Maximum games per match. Use an even number (both colours per opening). See section 8 for how many you need.</td></tr>
 <tr><td><code>CONCURRENCY</code></td><td>Games played at the same time. Up to about the number of CPU cores; more makes timed games weaker and noisier.</td></tr>
 <tr><td><code>MAX_PLIES</code></td><td>Half-moves after which a game is a draw (400).</td></tr>
@@ -164,6 +165,12 @@ sudo apt install cmake g++ git</pre>
 <h3>Rank a series of versions</h3>
 <p>List them all and use <code>Mode::RoundRobin</code>. With <i>n</i> versions there are n(n−1)/2 matches (6 versions → 15 matches), so use fewer games per match. The ranking combines all matches, so even 20–50 games per match give a useful order.</p>
 
+<h3>Does the gain hold at longer times?</h3>
+<p>Gains measured at short times can shrink, or occasionally grow, with more thinking time. Put a longer time after the short one:</p>
+<pre>TIME_CONTROLS = { { 100 }, { 1000, 0, 200 } };
+CONTINUE_WITH = Continue::Passed;</pre>
+<p>Every match is first played at 100 ms. Only those that PASSED are then played at 1 s, with at most 200 games each. The end of the run shows a table with one column per time control, and the viewer shows the same side by side.</p>
+
 <h3>Keep benches apart</h3>
 <p>Set <code>RUN_FOLDER</code> to a name per bench, e.g. <code>"2026-12-22 pp vs old versions"</code>. Use a new name for a new experiment, or the same name to add to an earlier one. In the viewer, each folder is a bench you can switch between.</p>
 
@@ -175,10 +182,12 @@ sudo apt install cmake g++ git</pre>
 <p>The build of <code>v8</code> is made once and reused. This only works for values the engine accepts as UCI options; ChessFish5 accepts <code>Engine</code>, <code>Depth</code> and <code>UseTT</code> now, so other parameters first need a <code>setoption</code> handler in the UCI code.</p>
 
 <h2 style="margin-top:16pt">7 · Output files</h2>
-<p>In <code>comparetest/results/&lt;RUN_FOLDER&gt;/</code>, per match:</p>
-<pre>pp@c817bcd-vs-v7@c2b2258_games.txt       every game
-pp@c817bcd-vs-v7@c2b2258_results.csv     a summary line when the match ends or is resumed
-versions.csv                             one line per version in this bench</pre>
+<p>In <code>comparetest/results/&lt;RUN_FOLDER&gt;/</code>, one subfolder per time control:</p>
+<pre>versions.csv                                   one line per version in this bench
+100ms/pp@c817bcd-vs-v7@c2b2258_games.txt       every game at 100 ms per move
+100ms/pp@c817bcd-vs-v7@c2b2258_results.csv     a summary line when the match ends or is resumed
+1000ms/pp@c817bcd-vs-v7@c2b2258_games.txt      the same match at 1 s per move</pre>
+<p>Matches played before time controls existed have their files directly in <code>&lt;RUN_FOLDER&gt;/</code>, without a time-control folder. They are continued there at the time control their <code>_results.csv</code> names; the viewer sorts them under that time control too.</p>
 <p>Each version is identified as <code>name@commit</code> (first 7 characters of the commit), so the file always says exactly which code played.</p>
 <p><b>_games.txt</b>: a header line with time, game number, white – black, result and ending, then the moves in UCI notation.</p>
 <pre>[2026-12-22 10:27:07] game 1 | pp - v3 | 1-0 (checkmate)
@@ -213,6 +222,7 @@ e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 …</pre>
 <li><b>H0</b>: the challenger is not better than <code>SPRT_ELO0</code> (0).</li>
 </ul>
 <p>It keeps a counter, the <b>LLR</b> (log-likelihood ratio). Results that fit H1 push it up, results that fit H0 push it down. With α = β = 0.05 the bounds are ±2.94: reaching +2.94 means <b>PASSED</b>, reaching −2.94 means <b>FAILED</b>, and the match stops. A large difference is decided in a dozen games; two nearly equal versions can take thousands. If <code>GAMES</code> runs out first, the result is "not decided yet".</p>
+<p>When every game so far had the same result (say 10 wins out of 10), the formula can't measure the spread. The test then counts one extra draw (or one win and one loss if all were draws). A 10–0 start therefore already PASSES.</p>
 <div class="tip"><p><b>"Equal" versions.</b> If two versions are about the same strength, the LLR drifts slowly down towards FAILED: "not better by 0". FAILED doesn't prove the change is worse, only that it isn't the gain you asked for.</p></div>
 
 <h3>Ranking</h3>
@@ -227,8 +237,10 @@ e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 …</pre>
 <p>Open <code>comparetest/viewer.html</code> in your browser. It works offline and remembers what you loaded in this browser.</p>
 <h3>Loading results</h3>
 <ul>
-<li><b>Add folder…</b>: pick a bench folder in <code>comparetest/results</code>, or the whole <code>results</code> folder to load every bench at once. Each folder becomes a separate <b>bench</b> you can switch between.</li>
-<li><b>Add files…</b>: or select (or drag in) the <code>_games.txt</code> files, plus <code>versions.csv</code> for readable names and the <code>_results.csv</code> files for the time setting.</li>
+<li><b>Add folder…</b>: pick a bench folder in <code>comparetest/results</code>, or the whole <code>results</code> folder to load every bench at once. Each folder becomes a separate <b>bench</b> you can switch between; its time-control subfolders are read along with it.</li>
+<li><b>Add files…</b>: or select (or drag in) single files. Use Add folder… for benches with several time controls: the files of different time controls have the same names.</li>
+<li><b>Time control</b> picker (next to Bench): shows one time control at a time; the matches, ranking, charts and games below all belong to it.</li>
+<li><b>By time control</b>: with two or more time controls, a table shows every match at every time control side by side (Elo, range, PASSED/FAILED). Click a cell to open that match at that time.</li>
 <li>Adding files again after more games were played updates the matches. <b>Clear all</b> empties the viewer.</li>
 </ul>
 <p>The header (see the cover) shows the biggest gain, the number of matches and games, and how many matches passed, failed or are still open.</p>
@@ -242,7 +254,7 @@ e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 …</pre>
 <div class="section">
 <h3 style="margin-top:0">Ranking</h3>
 <figure><img src="img/cmp_rank0.png"><figcaption>One Elo per version from all loaded matches. Use "Elo relative to" to pick the reference version. Bar: approximate 95% range.</figcaption></figure>
-<p>Matches played at different time settings are mixed in the ranking. Keep one bench per setting (<code>RUN_FOLDER</code>) for a clean comparison.</p>
+<p>The ranking only uses the matches at the time control picked at the top, so different time controls are never mixed.</p>
 
 <h3>The selected match</h3>
 <div class="cols">
@@ -292,7 +304,7 @@ e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 …</pre>
 <ul>
 <li>Tag every version you want to keep testing against. A tag is fixed; a branch moves with each commit.</li>
 <li>Write the test result in the commit message or tag description. The viewer shows it on hover.</li>
-<li>Use one <code>RUN_FOLDER</code> per question ("pp vs v7, 100 ms") so a bench answers one thing.</li>
+<li>Use one <code>RUN_FOLDER</code> per question ("pp vs v7") so a bench answers one thing; its time controls go in subfolders by themselves.</li>
 <li>Leave SPRT on with plenty of games. It stops early on big differences and keeps going on close ones, exactly where you need the games.</li>
 </ul>
 </div>

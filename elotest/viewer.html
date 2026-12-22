@@ -175,7 +175,7 @@ table.swt tr.all td{border-bottom:2px solid var(--ink)}
 @media(max-width:760px){.cmprow{grid-template-columns:minmax(0,1fr) auto}.cmprow .lanes{grid-column:1/3;order:3}.caxis{margin-inline:8px}.vrow{grid-template-columns:auto minmax(0,1fr)}.vbtns{grid-column:1/3;justify-content:start}}
 </style>
 <section class="wrap sec" id="verSec">
- <div class="shead"><h2>Versions</h2><label id="baseL">Compare against <select id="base" aria-label="Baseline version"></select></label></div>
+ <div class="shead"><h2>Versions</h2><label id="baseL" data-tip="<b>Compare against</b><br>The baseline version: every change (+/− Elo) on this page is measured against it.<br>Pick an older version to see how far you have come, or the previous one to see what the last change gave.">Compare against <select id="base" aria-label="Baseline version"></select></label></div>
  <div class="card"><div class="vlist" id="vers"><p class="note">No versions yet. Use “Add version…” or drop your result files anywhere on this page.</p></div></div>
  <div id="cmpBox" hidden style="margin-top:20px">
   <div class="vfigs" id="vfigs"></div>
@@ -2593,9 +2593,16 @@ function renderVersions() {
   $('vers').innerHTML = versions.map((v, i) => {
     const g = v.games, nCfg = v.cfgs.size;
     const meta = `${g.length} games · ${nCfg} configuration${nCfg === 1 ? '' : 's'}${g.length ? ` · ${fmtTime(g[0].t)} – ${fmtTime(g[g.length - 1].t)}` : ''}${v.tag ? ` · label “${v.tag}”` : ''}${v.csvRows.length ? '' : ' · no results file'}${v.example ? ' · example' : ''}`;
-    return `<div class="vrow ${v === curV ? 'cur' : ''}" data-v="${v.id}"><span class="vsw" style="background:${colorOf(v)}"></span>
-      <div><input id="vname-${v.id}" value="${esc(v.name)}" aria-label="Name of version ${i + 1}" data-name="${v.id}"><small>${esc(meta)}</small></div>
-      <div class="vbtns"><button type="button" data-view="${v.id}" class="${v === curV ? 'on' : ''}">${v === curV ? 'Viewing' : 'View'}</button><button type="button" data-up="${v.id}" aria-label="Move up" ${i ? '' : 'disabled'}>↑</button><button type="button" data-down="${v.id}" aria-label="Move down" ${i < versions.length - 1 ? '' : 'disabled'}>↓</button><button type="button" data-del="${v.id}" aria-label="Remove ${esc(v.name)}">✕</button></div></div>`;
+    const baseV = versions.find(x => x.id === baseId) || versions[0], isBase = v === baseV;
+    const cfgLines = [...v.cfgs].map(([n, c]) => { const bc = baseV.cfgs.get(n), x = !isBase && c.est?.elo != null && bc?.est?.elo != null ? diff(c.est, bc.est) : null;
+      return `${esc(n)}: ${c.est?.elo != null ? `<b>${Math.round(c.est.elo)}</b> ±${Math.round(c.est.err)}` : 'no estimate'} (${c.n} games)${x ? ` · <span style="color:${x.sig ? (x.d > 0 ? 'var(--good)' : 'var(--red)') : 'var(--mute)'}">${x.d >= 0 ? '+' : '−'}${Math.abs(Math.round(x.d))}</span>` : ''}`; }).join('<br>');
+    const pd = !isBase ? pairDiff(v, baseV, null) : null;
+    const sum = isBase ? `<b>Baseline</b>: every change on this page is measured against this version` : pd ? `Against ${esc(baseV.name)}: <b>${pd.d >= 0 ? '+' : '−'}${Math.abs(Math.round(pd.d))} ±${Math.round(pd.err)}</b> Elo on average over ${pd.k} shared configuration${pd.k > 1 ? 's' : ''} · ${pd.sig ? (pd.d > 0 ? 'clearly stronger' : 'clearly weaker') : 'could be chance'}` : `No configuration in common with ${esc(baseV.name)}`;
+    const vTip = `<b>${esc(v.name)}</b>${v.tag ? ` <span class="tq">(ENGINE_VERSION “${esc(v.tag)}”)</span>` : ''}<br>${sum}<br>${cfgLines}<br>${g.length} games${g.length ? `, ${esc(fmtTime(g[0].t))} – ${esc(fmtTime(g[g.length - 1].t))}` : ''}${v.csvRows.length ? '' : '<br>No results file: settings are not shown'}`;
+    const tipA = t => `data-tip="${esc(t)}"`;
+    return `<div class="vrow ${v === curV ? 'cur' : ''}" data-v="${v.id}"><span class="vsw" style="background:${colorOf(v)}" ${tipA(`<b>${esc(v.name)}</b>'s colour<br>Used for this version in every chart and legend`)}></span>
+      <div ${tipA(vTip)}><input id="vname-${v.id}" value="${esc(v.name)}" aria-label="Name of version ${i + 1}" data-name="${v.id}" ${tipA(`<b>Name</b>: click to rename<br>Only changes the name on this page, not the result files<br><br>${vTip}`)}><small>${esc(meta)}</small></div>
+      <div class="vbtns"><button type="button" data-view="${v.id}" class="${v === curV ? 'on' : ''}" ${tipA(v === curV ? `<b>Viewing</b><br>${esc(v.name)} is the version shown in the sections below` : `<b>View</b><br>Show ${esc(v.name)}'s results, games and charts in the sections below`)}>${v === curV ? 'Viewing' : 'View'}</button><button type="button" data-up="${v.id}" aria-label="Move up" ${i ? '' : 'disabled'} ${tipA(i ? '<b>Move up</b><br>Changes the order in this list and in the charts' : 'Already at the top')}>↑</button><button type="button" data-down="${v.id}" aria-label="Move down" ${i < versions.length - 1 ? '' : 'disabled'} ${tipA(i < versions.length - 1 ? '<b>Move down</b><br>Changes the order in this list and in the charts' : 'Already at the bottom')}>↓</button><button type="button" data-del="${v.id}" aria-label="Remove ${esc(v.name)}" ${tipA(`<b>Remove ${esc(v.name)}</b><br>Takes it off this page only: the result files on disk stay. Add the files again to bring it back.`)}>✕</button></div></div>`;
   }).join('');
   $('baseL').hidden = versions.length < 2;
   $('base').innerHTML = versions.map(v => `<option value="${v.id}">${esc(v.name)}</option>`).join('');
@@ -2612,7 +2619,7 @@ $('vers').addEventListener('click', async e => {
   if (b.dataset.del) { const [gone] = versions.splice(i, 1); if (baseId === gone.id) baseId = versions[0]?.id ?? null; if (curV === gone) { await saveVersions(); showVersion(versions[Math.min(i, versions.length - 1)] || null); return; } }
   await saveVersions(); renderVersions(); renderComparison(); renderSrc();
 });
-$('base').addEventListener('change', () => { baseId = +$('base').value; saveVersions(); renderComparison(); });
+$('base').addEventListener('change', () => { baseId = +$('base').value; saveVersions(); renderVersions(); renderComparison(); }); // renderVersions: its tooltips name the baseline
 $('measure').addEventListener('change', renderComparison);
 $('curVer').addEventListener('change', () => { const v = versions.find(x => x.id === +$('curVer').value); if (v) { showVersion(v); saveVersions(); } });
 
@@ -2663,16 +2670,20 @@ function renderComparison() {
       const bc = base.cfgs.get(name), x = v !== base && bc?.est?.elo != null ? diff(e, bc.est) : null;
       const tipTxt = `<b>${esc(v.name)} · ${esc(name)}</b><br>Elo <b>${Math.round(e.elo)}</b> · 95% range ${Math.round(e.elo - e.err)}–${Math.round(e.elo + e.err)}<br>${c.n} games: +${w} =${dd} −${l}` +
         (x ? `<br>vs ${esc(base.name)}: <b>${x.d >= 0 ? '+' : '−'}${Math.abs(Math.round(x.d))} ±${Math.round(x.err)}</b> · ${x.sig ? (x.d > 0 ? 'clearly better' : 'clearly worse') : 'could be chance'}` : v === base ? '<br>Baseline' : '') + '<br><span class="tq">Click to open these results</span>';
-      return `<div class="lane"><i class="ci" style="background:${colorOf(v)};left:${X(e.elo - e.err)};width:calc(${X(e.elo + e.err)} - ${X(e.elo - e.err)})"></i><i class="pt" style="background:${colorOf(v)};left:${X(e.elo)}" data-tip="${esc(tipTxt)}" data-goto="${esc(JSON.stringify({ v: v.id, cfg: name }))}"></i></div>`;
+      return `<div class="lane" data-tip="${esc(tipTxt)}" data-goto="${esc(JSON.stringify({ v: v.id, cfg: name }))}" style="cursor:pointer"><i class="ci" style="background:${colorOf(v)};left:${X(e.elo - e.err)};width:calc(${X(e.elo + e.err)} - ${X(e.elo - e.err)})"></i><i class="pt" style="background:${colorOf(v)};left:${X(e.elo)}" data-tip="${esc(tipTxt)}" data-goto="${esc(JSON.stringify({ v: v.id, cfg: name }))}"></i></div>`;
     }).join('');
     const deltas = vs.filter(v => v !== base).map(v => {
       const c = v.cfgs.get(name), bc = base.cfgs.get(name);
       if (!c?.est?.elo || !bc?.est?.elo) return '';
       const x = diff(c.est, bc.est);
-      return `<div><span class="vsw" style="display:inline-block;width:9px;height:9px;background:${colorOf(v)};margin-right:5px"></span><span class="${x.sig ? 'sig' : 'ns'}">${x.d >= 0 ? '+' : '−'}${Math.abs(Math.round(x.d))}</span> <span class="ns">±${Math.round(x.err)}</span></div>`;
+      const dTip = `<b>${esc(v.name)} against ${esc(base.name)}</b> · ${esc(name)}<br>${Math.round(c.est.elo)} vs ${Math.round(bc.est.elo)}: <b>${x.d >= 0 ? '+' : '−'}${Math.abs(Math.round(x.d))} Elo</b> ±${Math.round(x.err)}<br>` + (x.sig ? `<b>Clear:</b> the change is bigger than the uncertainty of both measurements together (±${Math.round(x.err)}), so ${esc(v.name)} is ${x.d > 0 ? 'stronger' : 'weaker'} here.` : `<b>Could be chance:</b> the change is smaller than the uncertainty of both measurements together (±${Math.round(x.err)}). Play more games to be sure.`) + '<br><span class="tq">Click to open these results</span>';
+      return `<div data-tip="${esc(dTip)}" data-goto="${esc(JSON.stringify({ v: v.id, cfg: name }))}" style="cursor:pointer"><span class="vsw" style="display:inline-block;width:9px;height:9px;background:${colorOf(v)};margin-right:5px"></span><span class="${x.sig ? 'sig' : 'ns'}">${x.d >= 0 ? '+' : '−'}${Math.abs(Math.round(x.d))}</span> <span class="ns">±${Math.round(x.err)}</span></div>`;
     }).join('');
     const bc = base.cfgs.get(name);
-    return `<div class="cmprow"><div class="nm"><b>${esc(name)}</b>${bc?.est?.elo != null ? `<small style="display:block;color:var(--mute);font-size:13px">${esc(base.name)}: ${Math.round(bc.est.elo)}</small>` : `<small style="display:block;color:var(--mute);font-size:13px">not in ${esc(base.name)}</small>`}</div><div class="lanes">${lanes}</div><div class="d">${deltas || '<span class="ns">–</span>'}</div></div>`;
+    const rowsTip = vs.map(v => { const c = v.cfgs.get(name); if (!c) return `<span style="color:${colorOf(v)}">●</span> ${esc(v.name)}: not measured`; return `<span style="color:${colorOf(v)}">●</span> ${esc(v.name)}: ${c.est?.elo != null ? `<b>${Math.round(c.est.elo)}</b> ±${Math.round(c.est.err)}` : 'no estimate'} (${c.n} games)`; }).join('<br>');
+    const best = vs.filter(v => v.cfgs.get(name)?.est?.elo != null).sort((a, b2) => b2.cfgs.get(name).est.elo - a.cfgs.get(name).est.elo)[0];
+    const nmTip = `<b>${esc(name)}</b><br>Each version's Elo when it plays with these settings:<br>${rowsTip}` + (best ? `<br>Best here: <b>${esc(best.name)}</b>` : '') + `<br><span class="tq">Changes on the right are against ${esc(base.name)}, the baseline</span>`;
+    return `<div class="cmprow"><div class="nm" data-tip="${esc(nmTip)}"><b>${esc(name)}</b>${bc?.est?.elo != null ? `<small style="display:block;color:var(--mute);font-size:13px">${esc(base.name)}: ${Math.round(bc.est.elo)}</small>` : `<small style="display:block;color:var(--mute);font-size:13px">not in ${esc(base.name)}</small>`}</div><div class="lanes">${lanes}</div><div class="d">${deltas || '<span class="ns">–</span>'}</div></div>`;
   }).join('');
 }
 document.addEventListener('click', e => {
