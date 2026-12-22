@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>ChessFish5 UCI engine guide</title>
+<link rel="stylesheet" href="guide.css">
+<style>@page { @bottom-left { content: "ChessFish5 UCI engine guide"; } }  /* footer title */</style>
+</head><body>
+
+<div class="cover">
+  <div class="band">
+    <div class="kicker">ChessFish5 · Engine</div>
+    <h1>UCI engine guide</h1>
+    <div class="sub"><b>ChessFish5UCI</b> is ChessFish5 as a standard chess engine: a program without a window that any chess GUI, the Lichess bot or the compare test can talk to. Part 1 explains how to use it, part 2 how it is built.</div>
+  </div>
+<pre class="term"><i>$</i> <b>./ChessFish5UCI</b>
+<b>uci</b>
+id name ChessFish5
+id author Tybo Verslype
+option name UseTT type check default true
+option name Engine type string default MinimaxIterative
+option name Depth type spin default 10 min 1 max 20
+uciok
+<b>position startpos moves e2e4 e7e5</b>
+<b>go movetime 1000</b>
+info string time budget 970 ms, max depth 10
+info depth 1 score cp 36
+info depth 2 score cp 0
+  …
+info depth 8 score cp 6
+bestmove g1f3</pre>
+  <div class="toc">
+    <div><b></b><i>Part 1 · Using the engine</i></div>
+    <div><b>1</b> What UCI is</div>
+    <div><b>2</b> Quick start</div>
+    <div><b>3</b> Commands</div>
+    <div><b>4</b> Options</div>
+    <div><b>5</b> Thinking time</div>
+    <div><b>6</b> What the engine prints</div>
+    <div><b>7</b> In a chess GUI</div>
+    <div><b>8</b> On Lichess</div>
+    <div><b>9</b> Limits of the current version</div>
+    <div><b></b><i>Part 2 · How it is built</i></div>
+    <div><b>10</b> Building it</div>
+    <div><b>11</b> Where the code is</div>
+    <div><b>12</b> The UCI loop</div>
+    <div><b>13</b> From "go" to "bestmove"</div>
+    <div><b>14</b> Board and moves</div>
+    <div><b>15</b> Adding a UCI option</div>
+  </div>
+  <div class="meta">Files: uci/UCIEngine.h · main.cpp · CMakeLists.txt · engines/ · move_generation/ · moving/ · uci/lichess_bot.py · deploy/. The example output on these pages is real output of the engine at commit c2b2258 (v7). Written December 2026.</div>
+</div>
+
+<div class="section">
+<div class="part">Part 1 · Using the engine</div>
+<h2>1 · What UCI is</h2>
+<p><b>UCI</b> (Universal Chess Interface) is the standard way for chess programs to talk to an engine. The engine is a program without a window. Another program starts it and writes text commands to it (its standard input); the engine answers with text lines (its standard output). Every serious engine, from Stockfish down, speaks UCI, so any UCI-capable program can use ChessFish5.</p>
+<svg class="diagram" viewBox="0 0 640 170" xmlns="http://www.w3.org/2000/svg" font-family="Inter, sans-serif" font-size="12">
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#5b6069"/></marker></defs>
+  <g fill="#eef1f5" stroke="#9aa0a8">
+    <rect x="10" y="10" width="215" height="40" rx="6"/><rect x="10" y="65" width="215" height="40" rx="6"/><rect x="10" y="120" width="215" height="40" rx="6"/>
+  </g>
+  <text x="117" y="35" text-anchor="middle">Chess GUI (Cute Chess, Arena…)</text>
+  <text x="117" y="90" text-anchor="middle">Lichess bot (lichess_bot.py)</text>
+  <text x="117" y="145" text-anchor="middle">Compare test</text>
+  <g fill="none" stroke="#5b6069" stroke-width="1.5">
+    <path d="M225 30 H250 V140 H225"/><path d="M225 85 H250"/>
+    <path d="M250 85 H382" marker-end="url(#a)"/>
+  </g>
+  <text x="316" y="76" text-anchor="middle" fill="#5b6069" font-size="11">commands in (stdin)</text>
+  <text x="316" y="102" text-anchor="middle" fill="#5b6069" font-size="11">answers out (stdout)</text>
+  <rect x="385" y="55" width="245" height="60" rx="6" fill="#0d0e10"/>
+  <rect x="385" y="55" width="245" height="5" fill="#e3261c"/>
+  <text x="507" y="83" text-anchor="middle" fill="#fff" font-weight="700" font-size="14">ChessFish5UCI</text>
+  <text x="507" y="102" text-anchor="middle" fill="#c9ccd2" font-size="11">no window · one line in, lines out</text>
+</svg>
+<p>The program that starts the engine (the <i>GUI</i>, even when it has no screen) owns the game: it keeps the clocks, decides when the game is over and tells the engine the position before every move. The engine only answers one question each time: <i>"in this position, what is your move?"</i></p>
+<p>Who uses ChessFish5UCI in this project:</p>
+<ul>
+<li><b>the Lichess bot</b> (<code>uci/lichess_bot.py</code>) plays it online (section 8);</li>
+<li><b>the compare test</b> plays one ChessFish5UCI build against another (see the compare test guide);</li>
+<li><b>any chess GUI</b> you install, to play against it or watch it play (section 7).</li>
+</ul>
+<p>The Elo test does <i>not</i> use it: that program has the engine compiled in.</p>
+
+<h2>2 · Quick start</h2>
+<p>Build it in Visual Studio: configuration <b>WSL-GCC-Release</b>, target <b>ChessFish5UCI</b>, then <b>Build</b> (details in section 10). The program lands in</p>
+<pre>out/build/WSL-GCC-Release/ChessFish5UCI</pre>
+<p>Try it in a WSL terminal in the project folder. Start it, type the lines in <b>bold</b> yourself, and stop with <code>quit</code>:</p>
+<pre class="term"><i>$</i> <b>out/build/WSL-GCC-Release/ChessFish5UCI</b>
+<b>uci</b>
+id name ChessFish5
+  …
+uciok
+<b>isready</b>
+readyok
+<b>position startpos moves e2e4</b>
+<b>go movetime 500</b>
+info string time budget 470 ms, max depth 10
+info depth 1 score cp …
+  …
+bestmove …
+<b>quit</b></pre>
+<p>Or in one line, without typing (the engine finishes its search and then stops by itself):</p>
+<pre class="term"><i>$</i> <b>printf 'position startpos\ngo depth 5\n' | out/build/WSL-GCC-Release/ChessFish5UCI</b></pre>
+</div>
+
+<div class="section">
+<h2>3 · Commands</h2>
+<p>Everything the engine understands. Each command is one line; unknown commands are ignored.</p>
+<table>
+<tr><th style="width:34%">Command</th><th>What the engine does</th></tr>
+<tr><td><code>uci</code></td><td>Says who it is (<code>id name</code>, <code>id author</code>), lists its options (section 4) and ends with <code>uciok</code>. Always the first command a GUI sends.</td></tr>
+<tr><td><code>isready</code></td><td>Answers <code>readyok</code>, even while it is thinking. GUIs use it to check the engine is alive.</td></tr>
+<tr><td><code>ucinewgame</code></td><td>A new game starts: empties the transposition table and goes back to the starting position.</td></tr>
+<tr><td><code>setoption name X value Y</code></td><td>Changes an option, e.g. <code>setoption name Depth value 6</code>.</td></tr>
+<tr><td><code>position startpos</code></td><td>Sets up the starting position.</td></tr>
+<tr><td><code>position startpos moves e2e4 e7e5 …</code></td><td>Starting position, then these moves. Moves are in UCI notation: from-square and to-square, plus a lowercase letter for a promotion (<code>e7e8q</code>). Castling is the king's move (<code>e1g1</code>).</td></tr>
+<tr><td><code>position fen &lt;FEN&gt; [moves …]</code></td><td>Any position, given as a FEN string (pieces, side to move, castling, en passant, clocks), optionally followed by moves.</td></tr>
+<tr><td><code>go …</code></td><td>Start thinking about the current position. How long depends on what follows <code>go</code> (section 5). Ends with <code>bestmove</code>.</td></tr>
+<tr><td><code>stop</code></td><td>Stop thinking now and give the best move found so far.</td></tr>
+<tr><td><code>quit</code></td><td>Stop any search and exit.</td></tr>
+</table>
+<div class="tip"><p>A GUI sends the <b>whole game</b> before every move (<code>position startpos moves …</code> with all moves so far), not just the last move. The engine needs that history to see threefold repetitions. <code>position</code>, <code>go</code>, <code>setoption</code> and <code>ucinewgame</code> wait until a running search has finished.</p></div>
+
+<h3>Example: a position from a FEN</h3>
+<pre class="term"><b>position fen 6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1</b>
+<b>go depth 6</b>
+info string time budget 3000 ms, max depth 6
+info depth 1 score mate 1
+bestmove a1a8</pre>
+<p>A back-rank mate in one: found at depth 1, so the engine stops searching straight away.</p>
+
+<h2>4 · Options</h2>
+<p>Options are set with <code>setoption</code> (or in a GUI's engine settings) before <code>go</code>. They stay until changed.</p>
+<table>
+<tr><th style="width:20%">Option</th><th style="width:22%">Values</th><th>What it does</th></tr>
+<tr><td><code>Engine</code></td><td><code>MinimaxIterative</code> (default), <code>Minimax</code></td><td><b>MinimaxIterative</b>: searches depth 1, 2, 3, … until the time is up (normal play). <b>Minimax</b>: searches exactly <code>Depth</code> plies, however long that takes; ignores the clock and prints no <code>info</code> lines.</td></tr>
+<tr><td><code>Depth</code></td><td>1 – 20, default 10</td><td>Maximum depth (MinimaxIterative) or the fixed depth (Minimax). <code>go depth N</code> overrides it for one move.</td></tr>
+<tr><td><code>UseTT</code></td><td><code>true</code> (default) / <code>false</code></td><td>Transposition table on or off. Leave it on; off is only for testing.</td></tr>
+</table>
+<pre class="term"><b>setoption name Engine value Minimax</b>
+<b>setoption name Depth value 4</b>
+<b>position startpos</b>
+<b>go</b>
+info string time budget 3000 ms, max depth 4
+bestmove g1f3</pre>
+<p>Option names are case-sensitive. Unknown options are ignored without an error.</p>
+</div>
+
+<div class="section">
+<h2>5 · Thinking time</h2>
+<p>Everything after <code>go</code> decides how long the engine thinks. It works out a <b>time budget</b> for this one move and prints it first (<code>info string time budget …</code>). The search checks the clock while it runs, so it never goes much past the budget.</p>
+<table>
+<tr><th style="width:32%">Command</th><th>Time budget</th></tr>
+<tr><td><code>go movetime 1000</code></td><td>The given time minus 30 ms safety margin: <b>970 ms</b>.</td></tr>
+<tr><td><code>go wtime … btime … winc … binc …</code><br><span style="font-size:8.5pt">(a game with a clock)</span></td><td>Own remaining time ÷ 30, plus ¾ of the increment, at most a third of the remaining time, minus 50 ms for network and overhead. With <code>movestogo N</code> it divides by N+1 instead of 30.</td></tr>
+<tr><td><code>go depth 6</code></td><td>Depth at most 6. The time budget still applies (the default 3 s, or the clock if one is given).</td></tr>
+<tr><td><code>go infinite</code></td><td>Thinks until <code>stop</code> (up to depth 64). Used for analysis.</td></tr>
+<tr><td><code>go</code></td><td>Nothing given: the default 3000 ms, up to the <code>Depth</code> option.</td></tr>
+</table>
+<div class="keep">
+<p><b>Example with a clock.</b> One minute each, 1 s increment, black to move:</p>
+<pre class="term"><b>position startpos moves e2e4 e7e5 g1f3</b>
+<b>go wtime 60000 btime 60000 winc 1000 binc 1000</b>
+info string time budget 2700 ms, max depth 10
+  …
+bestmove g8f6</pre>
+<p>60000 ÷ 30 = 2000, plus ¾ × 1000 = 2750, minus 50 = <b>2700 ms</b>. As the clock runs down, every move gets less.</p>
+</div>
+<div class="tip"><p><b>The depth limit also counts.</b> With the default <code>Depth 10</code> the engine stops at depth 10 even if time is left. In slow games, raise <code>Depth</code> (up to 20) or the Lichess bot's <code>--depth</code>, so time and not depth is the limit.</p></div>
+
+<h2>6 · What the engine prints</h2>
+<table>
+<tr><th style="width:36%">Line</th><th>Meaning</th></tr>
+<tr><td><code>info string time budget 970 ms, max depth 10</code></td><td>The budget and depth limit it chose for this move.</td></tr>
+<tr><td><code>info depth 7 score cp 36</code></td><td>Depth 7 finished. Score in <b>centipawns</b> (1/100 pawn) from the side to move: +36 = slightly better for the side to move, −36 = slightly worse.</td></tr>
+<tr><td><code>info depth 3 score mate 2</code></td><td>Forced mate in 2 moves for the side to move. <code>mate -2</code>: it gets mated in 2.</td></tr>
+<tr><td><code>bestmove g1f3</code></td><td>The move it plays. <code>bestmove 0000</code>: there is no legal move (mate or stalemate).</td></tr>
+</table>
+<p>Scores that jump up and down between odd and even depths (36, 0, 33, 0, …) are normal: at odd depths the engine has made one more move than the opponent.</p>
+</div>
+
+<div class="section">
+<h2>7 · In a chess GUI</h2>
+<p>A chess GUI gives you a board to play against the engine, engine-vs-engine matches and analysis. Free options: <b>Cute Chess</b>, <b>Arena</b>, <b>BanksiaGUI</b>, <b>En Croissant</b>.</p>
+<p>ChessFish5UCI is a Linux program, so a Windows GUI must start it through WSL. Add a new UCI engine and give it:</p>
+<table>
+<tr><th style="width:26%">Field</th><th>Value</th></tr>
+<tr><td>Command / program</td><td><code>wsl.exe</code></td></tr>
+<tr><td>Arguments (or after the command)</td><td><code>/mnt/c/Users/tybov/source/repos/chessFish5/out/build/WSL-GCC-Release/ChessFish5UCI</code></td></tr>
+<tr><td>Protocol</td><td>UCI</td></tr>
+</table>
+<p>GUIs that only accept a single <code>.exe</code> or <code>.bat</code> file: make a file <code>ChessFish5.bat</code> with one line, <code>wsl.exe /mnt/c/…/ChessFish5UCI</code>, and select that. The GUI then shows the options of section 4 in the engine's settings.</p>
+<div class="note"><p><b>Rebuilt the engine?</b> The GUI starts the file at that path, so it automatically uses the newest build. Copy the file elsewhere if you want to keep an older version to play against (or use the compare test, which keeps versions for you).</p></div>
+
+<h2>8 · On Lichess</h2>
+<p><code>uci/lichess_bot.py</code> connects the engine to a Lichess <b>bot account</b>. It accepts challenges, can challenge other bots or post open seeks, and for every move sends the real clock to the engine.</p>
+<ol class="steps">
+<li>Create a Lichess bot account and an API token with "Play games with the bot API".</li>
+<li>In WSL: <code>pip install requests</code></li>
+<li>Run it:
+<pre>export LICHESS_TOKEN=&lt;your token&gt;
+python3 uci/lichess_bot.py --engine out/build/WSL-GCC-Release/ChessFish5UCI --depth 12</pre></li>
+<li>Challenge the bot from your normal account, or add <code>--challenge-bots</code> to let it find opponents.</li>
+</ol>
+<table>
+<tr><th style="width:30%">Flag</th><th>What it does</th></tr>
+<tr><td><code>--engine PATH</code></td><td>The ChessFish5UCI to use (required).</td></tr>
+<tr><td><code>--depth N</code></td><td>Depth limit sent with every <code>go</code> (default 7). Raise it so the clock, not depth, limits the engine.</td></tr>
+<tr><td><code>--max-wait MS</code></td><td>Thinking time per move in games without a clock (default 3000).</td></tr>
+<tr><td><code>--challenge-bots</code></td><td>Challenge other online bots; with <code>--challenge-time</code>, <code>--challenge-inc</code>, <code>--challenge-interval</code>, <code>--rating-range</code>, <code>--challenge-rated</code>.</td></tr>
+<tr><td><code>--open-seeks</code></td><td>Post public seeks so people can play the bot; with <code>--seek-time</code>, <code>--seek-inc</code>, <code>--seek-interval</code>, <code>--seek-rated</code>, <code>--seek-color</code>.</td></tr>
+</table>
+<p>The bot starts one engine process per game, reuses it for every move, declines variants other than standard and "from position", and restarts the engine if it crashes or hangs. <code>deploy/</code> holds a Dockerfile and <code>LICHESS_RUN.md</code> for running it on a server (see section 10 for building a binary for another machine).</p>
+</div>
+
+<div class="section">
+<h2>9 · Limits of the current version</h2>
+<p>Things the engine does not do (yet). Most are small additions (section 15 shows how to add an option).</p>
+<table>
+<tr><th style="width:34%">Missing</th><th>Effect</th></tr>
+<tr><td><code>Hash</code> and <code>Threads</code> options</td><td>The transposition table is fixed at 1M entries (~16–24 MB) and the search uses one thread. GUIs that send these options get no error; they are ignored.</td></tr>
+<tr><td>Opening book option</td><td>The engine has an opening book (<code>engines/OpeningBook.h</code>), but UCI play never uses it.</td></tr>
+<tr><td><code>info</code> with <code>pv</code>, <code>nodes</code>, <code>nps</code>, <code>time</code></td><td>GUIs show depth and score only, not the expected line of play or the speed.</td></tr>
+<tr><td><code>go nodes</code>, <code>go mate</code>, <code>ponder</code></td><td>Ignored; the engine doesn't think on the opponent's time.</td></tr>
+<tr><td>Checking the GUI's moves</td><td>Moves after <code>position … moves</code> are played without a legality check. GUIs only send legal moves, so this is fine in practice.</td></tr>
+<tr><td><code>Depth</code> range</td><td>Announced as 1–20, but any number is accepted.</td></tr>
+</table>
+
+<div class="part" style="margin-top:22pt">Part 2 · How it is built</div>
+<h2>10 · Building it</h2>
+<h3>What it needs (WSL / Ubuntu)</h3>
+<pre>sudo apt install build-essential cmake ninja-build libpng-dev libx11-dev libgl1-mesa-dev</pre>
+<p>The UCI engine has no window, but it is built from the same <code>main.cpp</code> as the GUI version, so it still needs the graphics libraries to compile and link (section 11).</p>
+<h3>In Visual Studio</h3>
+<ol class="steps">
+<li>Choose the <b>WSL-GCC-Release</b> configuration (in <code>CMakeSettings.json</code> this is RelWithDebInfo: full optimisation plus debug symbols).</li>
+<li>Pick <b>ChessFish5UCI</b> as startup item and use <b>Build › Build All</b> (or press ▶ to build and run it in a console).</li>
+<li>The result: <code>out/build/WSL-GCC-Release/ChessFish5UCI</code>.</li>
+</ol>
+<h3>From a terminal</h3>
+<pre>cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build-release --target ChessFish5UCI
+build-release/ChessFish5UCI</pre>
+<p>Any folder name works for <code>-B</code>. The Dockerfile in <code>deploy/</code> expects <code>cmake-build-release/ChessFish5UCI</code>, so use that name for a Docker build.</p>
+
+<h3>The CMake part</h3>
+<pre>add_executable(ChessFish5UCI ${SRC_FILES})                   # same sources as the GUI
+target_compile_definitions(ChessFish5UCI PRIVATE UCI)         # main() runs RunUCI()
+target_compile_options(ChessFish5UCI PRIVATE
+    $&lt;$&lt;CONFIG:Release&gt;:-O3&gt;         $&lt;$&lt;CONFIG:RelWithDebInfo&gt;:-O3&gt;
+    $&lt;$&lt;CONFIG:Release&gt;:-march=native&gt; $&lt;$&lt;CONFIG:RelWithDebInfo&gt;:-march=native&gt;)
+target_link_libraries(ChessFish5UCI ${PNG_LIBRARIES} ${OPENGL_LIBRARIES} X11 Threads::Threads)</pre>
+<div class="note"><p><b><code>-march=native</code></b> makes the program use every instruction your own CPU has, which makes it faster. It may then crash (<i>illegal instruction</i>) on an older or different CPU, such as a server or a friend's PC. For a binary that must run elsewhere, build with <code>-march=x86-64-v2</code> instead, or build on that machine itself.</p></div>
+<p><b>Debug builds</b> (WSL-GCC-Debug) work, but search many times slower. Never measure strength with them.</p>
+</div>
+
+<div class="section">
+<h2>11 · Where the code is</h2>
+<table>
+<tr><th style="width:30%">File</th><th>What is in it</th></tr>
+<tr><td><code>main.cpp</code></td><td><code>main()</code>. With <code>UCI</code> defined (the ChessFish5UCI target) it only calls <code>RunUCI()</code>. The GUI code is still compiled in, which is why the graphics libraries are needed.</td></tr>
+<tr><td><code>uci/UCIEngine.h</code></td><td><code>RunUCI()</code>: the UCI loop: reading commands, setting up positions, time budget, search thread, output (section 12).</td></tr>
+<tr><td><code>engines/General.h</code></td><td><code>EngineType</code> and <code>RunEngine()</code>: picks the engine (Minimax, MinimaxIterative, Random, MonteCarlo) and the opening book.</td></tr>
+<tr><td><code>engines/Minimax.h</code></td><td>The search: iterative deepening, alpha-beta, null-move pruning, quiescence search, move ordering, time control and <code>g_stopRequested</code>.</td></tr>
+<tr><td><code>engines/Utils.h</code></td><td><code>EvaluateMaterial()</code> (the evaluation), piece values, killer moves and history heuristic.</td></tr>
+<tr><td><code>engines/PeSTO.h</code></td><td>PeSTO piece-square tables for middlegame and endgame.</td></tr>
+<tr><td><code>engines/TranspositionTable.h</code></td><td>The transposition table, mate-score constants.</td></tr>
+<tr><td><code>Board.h</code>, <code>Zobrist.h</code></td><td><code>GameState</code> (bitboards, side to move, castling, en passant, clocks, position history) and the Zobrist hash keys.</td></tr>
+<tr><td><code>move_generation/</code></td><td>Legal move generation with magic bitboards; check, repetition and game-end detection.</td></tr>
+<tr><td><code>moving/General.h</code></td><td><code>MovePiece()</code> (plays a move on a <code>GameState</code>) and the move encoding.</td></tr>
+<tr><td><code>uci/lichess_bot.py</code>, <code>deploy/</code></td><td>The Lichess connector and its Docker files.</td></tr>
+</table>
+
+<h2>12 · The UCI loop</h2>
+<p><code>RunUCI()</code> in <code>uci/UCIEngine.h</code> is one function: a loop that reads a line, looks at the first word and acts on it.</p>
+<pre>while (std::getline(std::cin, line)) {
+    iss >> token;
+    if (token == "ucinewgame" || token == "position" || token == "go" || token == "setoption")
+        waitForSearch();                 // never change the position under a running search
+    if (token == "uci")        { … print id, options, uciok … }
+    else if (token == "isready")   out("readyok");
+    else if (token == "setoption") { … parse "name X value Y" … }
+    else if (token == "position")  { … currentPos = start position or FEN, then the moves … }
+    else if (token == "go")        { … time budget, start the search thread … }
+    else if (token == "stop")      stopSearch();
+    else if (token == "quit")    { stopSearch(); break; }
+}</pre>
+<h3>Positions</h3>
+<p><code>currentPos</code> is a <code>GameState</code>. <code>position startpos</code> builds the start position from bitboards; <code>position fen …</code> goes through <code>parseFen</code>. Every move after <code>moves</code> is turned into square numbers (<code>a1</code> = 0, <code>h8</code> = 63) and played with <code>MovePiece()</code>, which also updates the hash and the position history used for repetitions.</p>
+<h3>The search runs on its own thread</h3>
+<p><code>go</code> works out the time budget (section 5), copies the position and starts <code>searchThread</code>, which calls <code>RunEngine()</code> and prints <code>bestmove</code>. The main loop keeps reading meanwhile, so <code>isready</code>, <code>stop</code> and <code>quit</code> are answered during a search.</p>
+<ul>
+<li><b>stop</b> sets the atomic flag <code>g_stopRequested</code>. The search checks it every 16 positions and stops; the thread then prints the best move so far.</li>
+<li><b>Output</b> from both threads goes through <code>out()</code>, which holds a mutex, so two lines can never get mixed up.</li>
+<li><b>info lines</b>: before starting, <code>go</code> sets <code>g_searchInfoCallback</code>. Iterative deepening calls it after every finished depth; it prints <code>info depth … score …</code> and turns mate scores into "mate in N".</li>
+<li><b>End of input</b> (e.g. <code>printf … | ChessFish5UCI</code>): a normal search is allowed to finish and print its move; an infinite one is stopped.</li>
+</ul>
+</div>
+
+<div class="section">
+<h2>13 · From "go" to "bestmove"</h2>
+<svg class="diagram" viewBox="0 0 640 300" xmlns="http://www.w3.org/2000/svg" font-family="Inter, sans-serif" font-size="11.5">
+  <defs><marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#5b6069"/></marker></defs>
+  <g fill="#eef1f5" stroke="#9aa0a8">
+    <rect x="10" y="8" width="300" height="34" rx="5"/>
+    <rect x="10" y="58" width="300" height="34" rx="5"/>
+    <rect x="10" y="108" width="300" height="34" rx="5"/>
+    <rect x="10" y="158" width="300" height="34" rx="5"/>
+    <rect x="10" y="208" width="300" height="34" rx="5"/>
+    <rect x="10" y="258" width="300" height="34" rx="5"/>
+  </g>
+  <rect x="10" y="8" width="5" height="34" fill="#e3261c"/>
+  <text x="24" y="29"><tspan font-weight="700">RunUCI</tspan> · "go": time budget, start search thread</text>
+  <text x="24" y="79"><tspan font-weight="700">RunEngine</tspan> · engines/General.h</text>
+  <text x="24" y="129"><tspan font-weight="700">MinimaxChooseMoveIterative</tspan> · depth 1, 2, 3 …</text>
+  <text x="24" y="179"><tspan font-weight="700">MinimaxChooseMove</tspan> · root: try every move</text>
+  <text x="24" y="229"><tspan font-weight="700">Minimax</tspan> · alpha-beta, null move, TT (recursive)</text>
+  <text x="24" y="279"><tspan font-weight="700">Quiescence</tspan> → <tspan font-weight="700">EvaluateMaterial</tspan></text>
+  <g stroke="#5b6069" stroke-width="1.5" marker-end="url(#b)">
+    <line x1="160" y1="42" x2="160" y2="57"/><line x1="160" y1="92" x2="160" y2="107"/><line x1="160" y1="142" x2="160" y2="157"/>
+    <line x1="160" y1="192" x2="160" y2="207"/><line x1="160" y1="242" x2="160" y2="257"/>
+  </g>
+  <g fill="#fff" stroke="#c9ccd2">
+    <rect x="420" y="108" width="210" height="44" rx="5"/>
+    <rect x="420" y="168" width="210" height="44" rx="5"/>
+    <rect x="420" y="228" width="210" height="44" rx="5"/>
+  </g>
+  <text x="430" y="127" font-weight="700">Transposition table</text><text x="430" y="143" fill="#5b6069" font-size="10.5">positions already searched</text>
+  <text x="430" y="187" font-weight="700">Move generation</text><text x="430" y="203" fill="#5b6069" font-size="10.5">legal moves, magic bitboards</text>
+  <text x="430" y="247" font-weight="700">MovePiece</text><text x="430" y="263" fill="#5b6069" font-size="10.5">play a move on a copy of the position</text>
+  <g stroke="#c9ccd2" stroke-dasharray="3 3"><line x1="310" y1="225" x2="420" y2="130"/><line x1="310" y1="225" x2="420" y2="190"/><line x1="310" y1="225" x2="420" y2="250"/></g>
+</svg>
+<table>
+<tr><th style="width:28%">Step</th><th>What happens</th></tr>
+<tr><td><b>Iterative deepening</b></td><td>Searches depth 1, then 2, 3, … and keeps the best move of the deepest finished depth. Each depth starts with the previous best move. When time runs out halfway through a depth, the best of the moves that depth did finish is used. A found forced mate ends the search.</td></tr>
+<tr><td><b>Alpha-beta</b></td><td>Minimax that skips moves which can't change the result. Scores are from White's side: White maximises, Black minimises.</td></tr>
+<tr><td><b>Move ordering</b></td><td>Good moves first make alpha-beta skip more: table move, captures (most valuable victim, least valuable attacker), queen promotions, killer moves, history; under-promotions last.</td></tr>
+<tr><td><b>Transposition table</b></td><td>Stores results by Zobrist hash, so a position reached through another move order isn't searched again. Also gives the best move to try first.</td></tr>
+<tr><td><b>Null-move pruning</b></td><td>At depth ≥ 3, not in check, with at least one piece: let the side to move "pass". If it is still winning, skip a full search of this position (R = 2).</td></tr>
+<tr><td><b>Quiescence search</b></td><td>At depth 0 it keeps searching captures and queen promotions until the position is quiet, so it never stops in the middle of an exchange. In check it searches every move.</td></tr>
+<tr><td><b>Evaluation</b></td><td><code>EvaluateMaterial()</code>: PeSTO material and piece-square tables, blended between middlegame and endgame by game phase, minus 10 per isolated pawn. In centipawns, White minus Black.</td></tr>
+<tr><td><b>Draws and mates</b></td><td>Threefold repetition, 50-move rule and insufficient material score 0. Mate scores are 1 000 000 + remaining depth, so a faster mate scores higher.</td></tr>
+</table>
+<p>Time control: the search compares the clock with its deadline every 16 positions (<code>SearchTimeUp()</code>). An interrupted search returns nothing; the result of the last complete step is used.</p>
+</div>
+
+<div class="section">
+<h2>14 · Board and moves</h2>
+<p><b><code>GameState</code></b> (<code>Board.h</code>) holds one 64-bit <i>bitboard</i> per piece type and colour: bit <i>n</i> set means a piece on square <i>n</i>, with <code>a1</code> = 0, <code>h1</code> = 7, <code>a8</code> = 56, <code>h8</code> = 63. Next to it: side to move, castling rights (4 bits, KQkq), en-passant square (0 = none, else square + 1), half-move clock, move number, Zobrist hash and the hashes of earlier positions for repetitions.</p>
+<p><b>A move</b> is a pair <code>(from, to)</code>. For promotions, bits 6–7 of <code>to</code> say which piece:</p>
+<pre>MoveToSq(to)              // the real target square (to &amp; 63)
+MovePromoChar(to)         // 'q', 'r', 'b' or 'n'
+EncodePromotion(sq, idx)  // idx 0..3 = q, r, b, n</pre>
+<p>UCI's <code>e7e8q</code> becomes <code>(52, 60)</code> with a queen in the top bits; on the way out, <code>RunUCI</code> adds the letter again when a pawn reaches the last rank.</p>
+<p><b>Copy-make.</b> The search never undoes a move: it copies the <code>GameState</code> and plays the move on the copy (<code>GameState s2 = st; MovePiece(s2, …)</code>). <code>GameState</code> is kept small and allocation-free (the position history is a fixed array), which is why this is fast.</p>
+
+<h2>15 · Adding a UCI option</h2>
+<p>An option needs two changes in <code>uci/UCIEngine.h</code>: announce it in the reply to <code>uci</code>, and handle it in <code>setoption</code>. Example: let GUIs switch the opening book on (the variable <code>uciUseBook</code> already exists and is passed to <code>RunEngine</code>).</p>
+<pre>// 1. in the "uci" reply, next to the other options:
+std::cout &lt;&lt; "option name OwnBook type check default false\n";
+
+// 2. in "setoption", next to UseTT / Engine / Depth:
+} else if (optName == "OwnBook") {
+    uciUseBook = (optValue == "true" || optValue == "1");
+}</pre>
+<h3>Making an evaluation value tunable</h3>
+<p>The same way, an engine constant can become an option. Then the compare test can try different values with one build (its <code>options</code> field, e.g. <code>"IsolatedPawnPenalty=20"</code>):</p>
+<pre>// engines/Utils.h: turn the constant into a variable and use it in EvaluateMaterial
+static int g_isolatedPawnPenalty = 10;
+score -= g_isolatedPawnPenalty * countIsolatedPawns(bb.whitePawns);
+score += g_isolatedPawnPenalty * countIsolatedPawns(bb.blackPawns);
+
+// uci/UCIEngine.h
+std::cout &lt;&lt; "option name IsolatedPawnPenalty type spin default 10 min 0 max 100\n";
+…
+} else if (optName == "IsolatedPawnPenalty") {
+    try { g_isolatedPawnPenalty = std::stoi(optValue); } catch (...) {}
+}</pre>
+<p>Option types in UCI: <code>check</code> (true/false), <code>spin</code> (a number with min and max), <code>combo</code> (a choice from a list), <code>string</code> and <code>button</code>; GUIs draw the matching control. Afterwards, rebuild ChessFish5UCI and check with <code>printf 'uci\n' | …/ChessFish5UCI</code> that the option is listed.</p>
+</div>
+</body></html>
