@@ -92,3 +92,19 @@ target_link_libraries(ChessFishEloTest Threads::Threads)
 # Elo test results go to elotest/results in this project (one pair of files per run),
 # wherever ChessFishEloTest is started from. Change RESULTS_DIR in elotest/settings.hpp to override.
 target_compile_definitions(ChessFishEloTest PRIVATE ELOTEST_RESULTS_DIR="${CMAKE_SOURCE_DIR}/elotest/results")
+
+# Compare test: your current engine against older versions of itself (versions/chessfish-*,
+# built with comparetest/build_version.sh). Settings are in comparetest/settings.hpp.
+# Both sides run as UCI programs; "current" is the ChessFish5UCI built from this code, so
+# building this target always builds that first.
+add_executable(ChessFishCompareTest comparetest/CompareTest.cpp)
+target_compile_options(ChessFishCompareTest PRIVATE
+    $<$<CONFIG:Release>:-O3>
+    $<$<CONFIG:RelWithDebInfo>:-O3>
+)
+target_link_libraries(ChessFishCompareTest Threads::Threads)
+add_dependencies(ChessFishCompareTest ChessFish5UCI)
+target_compile_definitions(ChessFishCompareTest PRIVATE
+    COMPARETEST_CURRENT_ENGINE="$<TARGET_FILE:ChessFish5UCI>"
+    COMPARETEST_PROJECT_DIR="${CMAKE_SOURCE_DIR}"
+    COMPARETEST_RESULTS_DIR="${CMAKE_SOURCE_DIR}/comparetest/results")

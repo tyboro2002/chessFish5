@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>ChessFish5 compare test guide</title>
+<link rel="stylesheet" href="guide.css">
+<style>@page { @bottom-left { content: "ChessFish5 compare test guide"; } }  /* footer title */</style>
+</head><body>
+
+<div class="cover">
+  <div class="band">
+    <div class="kicker">ChessFish5 · Testing tools</div>
+    <h1>Compare test guide</h1>
+    <div class="sub">Is the new version really better? The compare test plays versions of ChessFish5 against each other and tells you by how many Elo, and how sure that is. This guide covers the <b>ChessFishCompareTest</b> program and the <b>comparetest/viewer.html</b> results page.</div>
+  </div>
+  <div class="shot"><img src="img/cmp_header.png"></div>
+  <div class="toc">
+    <div><b>1</b> What the compare test does</div>
+    <div><b>2</b> Versions and how they are built</div>
+    <div><b>3</b> How a match runs</div>
+    <div><b>4</b> Running it</div>
+    <div><b>5</b> Settings reference</div>
+    <div><b>6</b> Common jobs</div>
+    <div><b>7</b> Output files</div>
+    <div><b>8</b> The statistics</div>
+    <div><b>9</b> The viewer, part by part</div>
+    <div><b>10</b> Tips and troubleshooting</div>
+  </div>
+  <div class="meta">Files: comparetest/CompareTest.cpp · comparetest/settings.hpp · comparetest/build_version.sh · comparetest/viewer.html · results in comparetest/results/, built versions in versions/. Written December 2026 for the code at that time.</div>
+</div>
+
+<div class="section">
+<h2>1 · What the compare test does</h2>
+<p>The compare test plays <b>versions of your own engine against each other</b>, for example the code with a new passed-pawn bonus against tag v7. It answers three questions: which version is stronger, by how many Elo, and is that difference real or could it be luck?</p>
+<p>Because the two versions meet directly, a difference shows up with far fewer games than when you rate each against Stockfish separately (the Elo test). It is the tool for deciding whether a change is worth keeping.</p>
+
+<h3>The two parts</h3>
+<table>
+<tr><th>Part</th><th>What it is</th></tr>
+<tr><td><b>ChessFishCompareTest</b></td><td>A console program (CMake target). It builds the versions you list from Git, plays the matches between them and writes every game to <code>comparetest/results/</code>.</td></tr>
+<tr><td><b>comparetest/viewer.html</b></td><td>A web page that opens from disk in your browser. You add a results folder and it shows every match, a ranking, charts and every game on a board. Separate from the Elo test viewer.</td></tr>
+</table>
+
+<h3>Two ways to set up the matches</h3>
+<div class="cols">
+<div class="tip"><p><b>Gauntlet.</b> The first version plays each of the others.<br>A, B, C, D → A–B, A–C, A–D.<br>For testing one new version against older ones.</p></div>
+<div class="tip"><p><b>Round robin.</b> Every version plays every other once.<br>A, B, C, D → A–B, A–C, A–D, B–C, B–D, C–D.<br>For ranking a whole set of versions.</p></div>
+</div>
+<p>A match is always played with both colours, so a reversed match (B–A) would add nothing. With three or more versions the program also prints a <b>ranking</b>: one Elo per version, from all matches together.</p>
+
+<h2 style="margin-top:16pt">2 · Versions and how they are built</h2>
+<p>Each version is a <b>Git reference</b>: a tag (<code>v7</code>), a branch (<code>passed_pawn_bonus</code>) or a commit (<code>c817bcd</code>). Tags and commits are found whichever branch you have checked out; a branch that exists only on GitHub is <code>origin/&lt;name&gt;</code>.</p>
+<ol class="steps">
+<li>The program asks Git which commit the reference points to.</li>
+<li>If <code>versions/</code> already holds a build of that exact commit (the <code>.commit</code> file next to each build says which), it is reused, even under another name.</li>
+<li>Otherwise it runs <code>comparetest/build_version.sh</code>. That script checks the commit out in a temporary folder (a <i>git worktree</i>), builds the <b>ChessFish5UCI</b> target in Release and saves it as <code>versions/chessfish-&lt;name&gt;</code>. Your own folder, branch and uncommitted changes are not touched.</li>
+<li>A tag or branch that later points to a new commit is rebuilt automatically.</li>
+</ol>
+<div class="note"><p><b>Only committed code can be built from a reference.</b> To test your uncommitted work, use <code>ref = ""</code>: that is the ChessFish5UCI built together with the test from the code in your folder right now. Handy for a quick check; for results you want to keep, commit, tag, and use the tag.</p></div>
+</div>
+
+<div class="section">
+<h2>3 · How a match runs</h2>
+<ol class="steps">
+<li><b>Each game starts two engine processes</b>, one per version, and talks to them through UCI. Both get exactly the same settings: either iterative deepening with <code>MOVE_TIME_MS</code> per move, or a fixed depth <code>FIXED_DEPTH</code> when <code>MOVE_TIME_MS = 0</code>. A version's <code>options</code> are sent after these defaults.</li>
+<li><b>The test program itself is the referee.</b> It keeps the board with ChessFish5's own move generator and decides when the game is over: checkmate, stalemate, threefold repetition, the 50-move rule, insufficient material, or a draw at <code>MAX_PLIES</code> half-moves ("move limit").</li>
+<li><b>Openings.</b> Each game starts from a line in <code>OPENINGS</code>. Every opening is played twice with the colours swapped, so the result doesn't depend on who got the better openings.</li>
+<li><b>Several games at once.</b> <code>CONCURRENCY</code> games are played in parallel. Only one engine thinks per game at a time, so about one game per CPU core is fine.</li>
+<li><b>Every finished game is written</b> to the match's games file straight away, and the console shows the running score.</li>
+<li><b>The match stops</b> when <code>GAMES</code> games are played, or earlier when the SPRT is decided (section 8).</li>
+</ol>
+
+<h3>Reading a game line</h3>
+<pre>  game   25  pp white 1-0     checkmate     33 moves |
+      +14 =6 -5  score 68.0%  Elo +131 (95%: +29 to +250)  LLR 1.37 [-2.94, 2.94]</pre>
+<p style="font-size:8.8pt;color:#5b6069;margin-top:-6pt">One line in the console, split here to fit the page.</p>
+<table>
+<tr><th style="width:30%">Part</th><th>Meaning</th></tr>
+<tr><td><code>game 25</code></td><td>Game number in this match.</td></tr>
+<tr><td><code>pp white 1-0 checkmate 33 moves</code></td><td>The challenger (first version of the match) had white; the game ended 1-0 by checkmate after 33 moves.</td></tr>
+<tr><td><code>+14 =6 -5</code></td><td>Challenger's wins, draws and losses so far.</td></tr>
+<tr><td><code>score 68.0%</code></td><td>Challenger's points as a percentage (win 1, draw ½).</td></tr>
+<tr><td><code>Elo +131 (95%: +29 to +250)</code></td><td>Estimated difference: the challenger is about 131 Elo stronger, very likely between +29 and +250. Beyond ±1000 shows as <code>&gt; +1000</code>.</td></tr>
+<tr><td><code>LLR 1.37 [-2.94, 2.94]</code></td><td>The SPRT counter and its two bounds: at 2.94 the match is <b>PASSED</b>, at −2.94 <b>FAILED</b>.</td></tr>
+</table>
+<p>At the end of each match it prints the totals and the verdict: <code>PASSED: pp is better than v7</code>, <code>FAILED: pp is not better than v7</code>, or <code>not decided yet: play more games</code>. At the end of the run come a summary of all matches and, with three or more versions, the ranking.</p>
+</div>
+
+<div class="section">
+<h2>4 · Running it</h2>
+<h3>One-time setup (in WSL)</h3>
+<pre>sudo apt update
+sudo apt install cmake g++ git</pre>
+<p>Stockfish is not needed. Git must be able to read the project folder from WSL; see section 10 if it reports "dubious ownership".</p>
+
+<h3>Start a run in Visual Studio</h3>
+<ol class="steps">
+<li>Open <code>comparetest/settings.hpp</code>. Set <code>MODE</code>, the <code>VERSIONS</code> list and the time setting (section 5).</li>
+<li>For each version that is a tag: make sure the tag exists (<code>git tag v8</code>, or Visual Studio's Git › Create Tag). Tags are global: they work from any branch.</li>
+<li>Pick <b>WSL-GCC-Release</b> and choose <b>ChessFishCompareTest</b> as the startup item.</li>
+<li>Press ▶. The console first lists the versions (building any that are new, about a minute each), then plays the matches.</li>
+<li>If the target is missing after a CMake change: <b>Project › Delete Cache and Reconfigure</b>.</li>
+</ol>
+
+<h3>Stopping and continuing</h3>
+<p>Press <b>Ctrl+C</b> or close the console at any time. With <code>RESUME = true</code>, starting again reads the games files and continues each match where it stopped, in the same file. The game that was being played is lost and played again. Finished matches are skipped.</p>
+<p>A match is stored under the <b>names and commits</b> of both versions. So:</p>
+<ul>
+<li>Changing a version's <b>label</b> is always safe.</li>
+<li>Changing its <b>name</b> starts new result files. Keep names once games are played.</li>
+<li>Moving a tag or branch to a new commit also starts a new file: different code, fresh match.</li>
+</ul>
+
+<h3>Where things are</h3>
+<p>Built versions go to <code>versions/</code> in the project folder, and results to <code>comparetest/results/</code>. Both are in <code>.gitignore</code>, so Visual Studio's Solution Explorer hides them by default. Use <b>Show All Files</b> or open them in File Explorer.</p>
+</div>
+
+<div class="section">
+<h2>5 · Settings reference</h2>
+<p>All settings are in <code>comparetest/settings.hpp</code>.</p>
+<table>
+<tr><th style="width:30%">Setting</th><th>What it does</th></tr>
+<tr><td><code>MODE</code></td><td><code>Mode::Gauntlet</code> (first version against the others) or <code>Mode::RoundRobin</code> (everyone against everyone).</td></tr>
+<tr><td><code>VERSIONS</code></td><td>The versions that play: <code>{ name, ref, label, options }</code>, see below.</td></tr>
+<tr><td><code>MOVE_TIME_MS</code></td><td>&gt; 0: iterative deepening with this many ms per move (100 is a good default). 0: fixed depth.</td></tr>
+<tr><td><code>FIXED_DEPTH</code></td><td>Depth used when <code>MOVE_TIME_MS = 0</code>. Fixed depth gives the same games whether the PC is busy or not, but ignores speed improvements.</td></tr>
+<tr><td><code>GAMES</code></td><td>Maximum games per match. Use an even number (both colours per opening). See section 8 for how many you need.</td></tr>
+<tr><td><code>CONCURRENCY</code></td><td>Games played at the same time. Up to about the number of CPU cores; more makes timed games weaker and noisier.</td></tr>
+<tr><td><code>MAX_PLIES</code></td><td>Half-moves after which a game is a draw (400).</td></tr>
+<tr><td><code>VERBOSE</code></td><td><code>true</code>: print every game. <code>false</code>: the total every 10 games.</td></tr>
+<tr><td><code>USE_SPRT</code></td><td>Stop a match early as soon as the answer is clear (section 8). <code>false</code> = always play all <code>GAMES</code>.</td></tr>
+<tr><td><code>SPRT_ELO0</code>, <code>SPRT_ELO1</code></td><td>The SPRT question: is the challenger at least <code>ELO1</code> better (PASSED) or not better than <code>ELO0</code> (FAILED)? Defaults 0 and 10.</td></tr>
+<tr><td><code>SPRT_ALPHA</code>, <code>SPRT_BETA</code></td><td>Accepted error rates (0.05 each): the chance of passing a version that is not better, and of failing one that is <code>ELO1</code> better.</td></tr>
+<tr><td><code>RUN_FOLDER</code></td><td>Subfolder of <code>comparetest/results</code> for this bench. A new name keeps a bench separate; the same name continues an earlier one. <code>""</code> = the results folder itself.</td></tr>
+<tr><td><code>RESUME</code></td><td>Continue interrupted matches (section 4).</td></tr>
+<tr><td><code>OPENINGS</code></td><td>Start lines in UCI notation, each played with both colours.</td></tr>
+</table>
+
+<h3>One version</h3>
+<pre>//  name   ref                   label                        options
+{ "pp",  "passed_pawn_bonus",  "Passed pawn bonus" },
+{ "v7",  "v7",                 "Speed: fast legality check" },
+{ "dev", "" },                                                 // code in your folder now
+{ "d4",  "v7",                 "v7 at depth 4",             "Depth=4" },</pre>
+<table>
+<tr><th style="width:18%">Field</th><th>Meaning</th></tr>
+<tr><td><code>name</code></td><td>Short ID used in the output and in file names. Keep it once games are played.</td></tr>
+<tr><td><code>ref</code></td><td>Tag, branch or commit. <code>""</code> = the current code in your folder.</td></tr>
+<tr><td><code>label</code></td><td>Optional readable description, shown in the viewer. Safe to change any time. Empty = the commit message.</td></tr>
+<tr><td><code>options</code></td><td>Optional UCI options for this version, sent before every game, separated by <code>;</code> (e.g. <code>"Depth=5; UseTT=false"</code>). Lets one build play with different settings. Options an engine doesn't know are ignored.</td></tr>
+</table>
+</div>
+
+<div class="section">
+<h2>6 · Common jobs</h2>
+<h3>Is my new change better than the last release?</h3>
+<ol class="steps">
+<li>Commit the change and tag it, e.g. <code>v8</code>.</li>
+<li>Set <code>MODE = Mode::Gauntlet</code> and <code>VERSIONS = { {"v8","v8","King safety"}, {"v7","v7"} }</code>.</li>
+<li>Run. Leave <code>USE_SPRT</code> on and <code>GAMES</code> high (e.g. 400–1000): the match stops by itself once the answer is clear.</li>
+<li>PASSED: keep it. FAILED: the change doesn't help by the margin you asked for. Not decided after all games: the difference is smaller than the test can see with that many games.</li>
+</ol>
+
+<h3>Quick check of uncommitted work</h3>
+<p>Use <code>{ "dev", "" }</code> against a tag. Every time you change the code, change the name too (<code>"dev2"</code>, …): the name is the only thing that tells two uncommitted versions apart.</p>
+
+<h3>Rank a series of versions</h3>
+<p>List them all and use <code>Mode::RoundRobin</code>. With <i>n</i> versions there are n(n−1)/2 matches (6 versions → 15 matches), so use fewer games per match. The ranking combines all matches, so even 20–50 games per match give a useful order.</p>
+
+<h3>Keep benches apart</h3>
+<p>Set <code>RUN_FOLDER</code> to a name per bench, e.g. <code>"2026-12-22 pp vs old versions"</code>. Use a new name for a new experiment, or the same name to add to an earlier one. In the viewer, each folder is a bench you can switch between.</p>
+
+<h3>Parameter sweep with options</h3>
+<p>If the engine exposes a value as a UCI option, one build can play with different values. Give each value its own name:</p>
+<pre>{ "ip10", "v8", "Isolated pawn 10", "IsolatedPawnPenalty=10" },
+{ "ip20", "v8", "Isolated pawn 20", "IsolatedPawnPenalty=20" },
+{ "ip40", "v8", "Isolated pawn 40", "IsolatedPawnPenalty=40" },</pre>
+<p>The build of <code>v8</code> is made once and reused. This only works for values the engine accepts as UCI options; ChessFish5 accepts <code>Engine</code>, <code>Depth</code> and <code>UseTT</code> now, so other parameters first need a <code>setoption</code> handler in the UCI code.</p>
+
+<h2 style="margin-top:16pt">7 · Output files</h2>
+<p>In <code>comparetest/results/&lt;RUN_FOLDER&gt;/</code>, per match:</p>
+<pre>pp@c817bcd-vs-v7@c2b2258_games.txt       every game
+pp@c817bcd-vs-v7@c2b2258_results.csv     a summary line when the match ends or is resumed
+versions.csv                             one line per version in this bench</pre>
+<p>Each version is identified as <code>name@commit</code> (first 7 characters of the commit), so the file always says exactly which code played.</p>
+<p><b>_games.txt</b>: a header line with time, game number, white – black, result and ending, then the moves in UCI notation.</p>
+<pre>[2026-12-22 10:27:07] game 1 | pp - v3 | 1-0 (checkmate)
+e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 …</pre>
+<p><b>_results.csv</b>: <code>time, challenger, opponent, move_ms, depth, games, wins, draws, losses, elo, elo_low95, elo_high95, verdict</code>.</p>
+<p><b>versions.csv</b>: <code>id, name, ref, commit, label, description, options</code>. The description is the commit message. The viewer uses this file for readable names and hover details.</p>
+</div>
+
+<div class="section">
+<h2>8 · The statistics</h2>
+<h3>Elo difference and 95% range</h3>
+<p>From the challenger's score <i>s</i> (win 1, draw ½, loss 0, averaged):</p>
+<pre>Elo difference = −400 · log10(1/s − 1)          (s = 60% → +70,   s = 75% → +191)</pre>
+<p>The 95% range comes from how much the single game results vary: with more games, and with more draws, the range gets narrower. As long as one side has won or lost every game the difference can't be estimated yet and shows as <b>n/a</b>.</p>
+<div class="keep">
+<h3>How many games do you need?</h3>
+<p>Roughly, for two versions of similar strength (four times the games halves the range):</p>
+<table style="width:72%">
+<tr><th>Games</th><th>95% range, roughly</th><th>Can see</th></tr>
+<tr><td>100</td><td>± 55 Elo</td><td>big steps (new search feature)</td></tr>
+<tr><td>200</td><td>± 40 Elo</td><td></td></tr>
+<tr><td>400</td><td>± 27 Elo</td><td>a clear evaluation gain</td></tr>
+<tr><td>800</td><td>± 20 Elo</td><td></td></tr>
+<tr><td>1600</td><td>± 13 Elo</td><td>small tuning changes</td></tr>
+</table>
+</div>
+
+<h3>SPRT: stop as soon as the answer is clear</h3>
+<p>Instead of fixing the number of games in advance, the SPRT (sequential probability ratio test) checks after every game which of two statements the results support:</p>
+<ul>
+<li><b>H1</b>: the challenger is at least <code>SPRT_ELO1</code> (10) Elo better;</li>
+<li><b>H0</b>: the challenger is not better than <code>SPRT_ELO0</code> (0).</li>
+</ul>
+<p>It keeps a counter, the <b>LLR</b> (log-likelihood ratio). Results that fit H1 push it up, results that fit H0 push it down. With α = β = 0.05 the bounds are ±2.94: reaching +2.94 means <b>PASSED</b>, reaching −2.94 means <b>FAILED</b>, and the match stops. A large difference is decided in a dozen games; two nearly equal versions can take thousands. If <code>GAMES</code> runs out first, the result is "not decided yet".</p>
+<div class="tip"><p><b>"Equal" versions.</b> If two versions are about the same strength, the LLR drifts slowly down towards FAILED: "not better by 0". FAILED doesn't prove the change is worse, only that it isn't the gain you asked for.</p></div>
+
+<h3>Ranking</h3>
+<p>With three or more versions the program and the viewer fit one Elo per version to all match results together (maximum likelihood), relative to the first version. Versions that never met are compared through the versions they both played. Each pair gets one virtual draw, so a version that won or lost everything still gets a finite number.</p>
+
+<h3>Playing several games at once</h3>
+<p>With <code>CONCURRENCY</code> up to the number of cores, both versions get the same, slightly smaller share of the CPU, so the <i>difference</i> stays fair. Going far beyond the core count makes timed games noisier. At fixed depth it makes no difference.</p>
+</div>
+
+<div class="section pb">
+<h2>9 · The viewer, part by part</h2>
+<p>Open <code>comparetest/viewer.html</code> in your browser. It works offline and remembers what you loaded in this browser.</p>
+<h3>Loading results</h3>
+<ul>
+<li><b>Add folder…</b>: pick a bench folder in <code>comparetest/results</code>, or the whole <code>results</code> folder to load every bench at once. Each folder becomes a separate <b>bench</b> you can switch between.</li>
+<li><b>Add files…</b>: or select (or drag in) the <code>_games.txt</code> files, plus <code>versions.csv</code> for readable names and the <code>_results.csv</code> files for the time setting.</li>
+<li>Adding files again after more games were played updates the matches. <b>Clear all</b> empties the viewer.</li>
+</ul>
+<p>The header (see the cover) shows the biggest gain, the number of matches and games, and how many matches passed, failed or are still open.</p>
+
+<h3>Matches</h3>
+<figure><img src="img/cmp_match_top.png"><figcaption>One row per match: names, labels and commits; the dot is the Elo difference (right = the first-named version is stronger), the bar its 95% range. Below it: the SPRT verdict and bar, the LLR, the score and the time setting.</figcaption></figure>
+<p>Click a match to open its details and games. "n/a – too few games" means one side has won everything so far.</p>
+<figure><img src="img/cmp_match_bottom.png"><figcaption>The SPRT settings below the list start equal to settings.hpp. Change them to see what verdict a stricter or looser question would give; the files don't change.</figcaption></figure>
+</div>
+
+<div class="section">
+<h3 style="margin-top:0">Ranking</h3>
+<figure><img src="img/cmp_rank0.png"><figcaption>One Elo per version from all loaded matches. Use "Elo relative to" to pick the reference version. Bar: approximate 95% range.</figcaption></figure>
+<p>Matches played at different time settings are mixed in the ranking. Keep one bench per setting (<code>RUN_FOLDER</code>) for a clean comparison.</p>
+
+<h3>The selected match</h3>
+<div class="cols">
+<figure><img src="img/cmp_det0.png"><figcaption><b>Elo difference as games came in</b>, with the 95% range. Ticks: each game's result for the challenger. Click a tick to replay that game.</figcaption></figure>
+<figure><img src="img/cmp_det1.png"><figcaption><b>SPRT progress.</b> The LLR after each game. The match stops at the top line (PASSED) or the bottom line (FAILED).</figcaption></figure>
+</div>
+<p>This example, pp against v7 after 132 games, is a typical "about equal" match: the Elo line settles near zero with a range of about ±50, and the LLR drifts slowly downwards without reaching either line.</p>
+</div>
+
+<div class="section">
+<div class="cols">
+<figure><img src="img/cmp_det2.png"><figcaption><b>Result by colour</b> for the challenger.</figcaption></figure>
+<figure><img src="img/cmp_det3.png"><figcaption><b>How games ended.</b></figcaption></figure>
+<figure><img src="img/cmp_det4.png"><figcaption><b>Game length</b> in moves.</figcaption></figure>
+</div>
+<h3>Score per opening</h3>
+<figure><img src="img/cmp_open.png"><figcaption>The challenger's result per opening, as white and as black. With few games per opening, differences here are mostly chance; look for openings that stand out over hundreds of games.</figcaption></figure>
+</div>
+
+<div class="section">
+<h3 style="margin-top:0">Games</h3>
+<div class="cols" style="align-items:flex-start">
+<figure style="flex:1.75"><img src="img/cmp_games0.png"><figcaption>Every game of the match. Filter by result, colour and ending. A red result is a win for the challenger.</figcaption></figure>
+<figure style="flex:1"><img src="img/cmp_games1.png"><figcaption>The board with names, labels and colours above and below. Step with the buttons or arrow keys; ⇅ flips the board.</figcaption></figure>
+</div>
+<div class="cols" style="align-items:center">
+<figure style="flex:1"><img src="img/cmp_tip.png"><figcaption>Hover a version name (dotted underline) to see its label, name@commit, options and full commit message.</figcaption></figure>
+<div style="flex:1"><p>The commit message comes from Git: when the test builds a version it reads the message and stores it in <code>versions.csv</code>. Writing a short result into your commit message ("bench 2344, +147 vs v6") therefore shows up here.</p></div>
+</div>
+</div>
+
+<div class="section">
+<h2>10 · Tips and troubleshooting</h2>
+<table>
+<tr><th style="width:36%">Problem</th><th>What to do</th></tr>
+<tr><td>"<i>name</i>: not available" or "Unknown tag, branch or commit"</td><td>The reference doesn't exist in this repository. Check the tag (<code>git tag</code>), or use <code>origin/&lt;branch&gt;</code> for a branch that is only on GitHub.</td></tr>
+<tr><td>"Building … failed; see /tmp/chessfish-build.log"</td><td>That commit doesn't build, or has no ChessFish5UCI target (very old versions). Read the log in WSL: <code>less /tmp/chessfish-build.log</code>.</td></tr>
+<tr><td>Git: "detected dubious ownership"</td><td>WSL sees the Windows folder as owned by someone else. Once, in WSL: <code>git config --global --add safe.directory '*'</code>.</td></tr>
+<tr><td><code>build_version.sh</code>: "bad interpreter" or <code>$'\r'</code> errors</td><td>The script got Windows line endings. <code>.gitattributes</code> keeps <code>*.sh</code> at LF; if it still happens, run <code>sed -i 's/\r$//' comparetest/build_version.sh</code>.</td></tr>
+<tr><td>Can't see <code>versions/</code> or <code>results/</code> in Visual Studio</td><td>They are git-ignored. Turn on Show All Files, or use File Explorer.</td></tr>
+<tr><td>A match started from scratch unexpectedly</td><td>The name changed, or the tag/branch now points to another commit. Results are kept per name@commit; the old file is still there.</td></tr>
+<tr><td>Results look noisy or one version oddly weak</td><td>Lower <code>CONCURRENCY</code>, close heavy programs, or use fixed depth for a check that doesn't depend on CPU load.</td></tr>
+<tr><td>Viewer shows names like <code>pp@c817bcd</code> only</td><td>Add <code>versions.csv</code> from the same folder (Add folder… does that by itself).</td></tr>
+</table>
+
+<h3>Good habits</h3>
+<ul>
+<li>Tag every version you want to keep testing against. A tag is fixed; a branch moves with each commit.</li>
+<li>Write the test result in the commit message or tag description. The viewer shows it on hover.</li>
+<li>Use one <code>RUN_FOLDER</code> per question ("pp vs v7, 100 ms") so a bench answers one thing.</li>
+<li>Leave SPRT on with plenty of games. It stops early on big differences and keeps going on close ones, exactly where you need the games.</li>
+</ul>
+</div>
+</body></html>

@@ -1,0 +1,667 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChessFish5 version comparison</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#d5dbe0,#16191c);--panel:light-dark(#fff,#1f2327);--ink:light-dark(#0b0d0f,#eef1f3);--mute:light-dark(#4d5761,#9aa5ae);--line:light-dark(#b9c2c9,#30363c);--red:#e8251a;--win:light-dark(#c4180f,#ff5a4e);--draw:light-dark(#7d8994,#8b97a2);--loss:light-dark(#2b333b,#d5dbe0);--good:light-dark(#1d7a3d,#4cc27a);--lsq:light-dark(#eef1f3,#c9d0d6);--dsq:light-dark(#8e9ba6,#6b7783);--hl:rgba(232,37,26,.28)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:"Inter Tight",Inter,sans-serif;font-weight:700;line-height:1.05;margin:0}
+h2{font-size:22px;margin-bottom:14px}
+.wrap{max-width:1240px;margin:0 auto;padding-inline:20px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px}
+.scroll{overflow-x:auto}
+button,select,input,.btn{font:inherit;font-size:16px;min-height:44px;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:8px;cursor:pointer;padding:0 14px}
+input[type=number]{width:5.5em;cursor:text;padding:0 8px}
+button:hover,select:hover{border-color:var(--mute)}
+button:focus-visible,select:focus-visible,input:focus-visible,.btn:focus-within,[tabindex]:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.note{font-size:13px;color:var(--mute);margin:10px 0 0}
+#tip .tq{color:#9aa5ae}
+[data-v]{cursor:help;text-decoration:underline dotted color-mix(in srgb,currentColor 45%,transparent);text-underline-offset:3px}
+#tip{position:fixed;z-index:20;pointer-events:none;display:none;max-width:280px;background:#0b0d0f;color:#eef1f3;border:1px solid #30363c;font-size:13px;line-height:1.45;padding:8px 10px;border-radius:6px;box-shadow:0 6px 18px rgba(0,0,0,.3)}
+[hidden]{display:none!important}
+.sec{padding-top:34px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{background:#0b0d0f;color:#eef1f3;padding:26px 0;border-top:6px solid var(--red)}
+header h1{font-size:clamp(30px,5vw,48px)}
+.hrow{display:flex;flex-wrap:wrap;gap:16px;align-items:end;justify-content:space-between}
+#src{color:#b8c2ca;margin:10px 0 0;max-width:70ch}
+.load{display:flex;gap:10px;flex-wrap:wrap}
+.load .btn{display:inline-flex;align-items:center;background:var(--red);border-color:var(--red);color:#fff;font-weight:600;position:relative}
+.load .btn input{position:absolute;opacity:0;width:1px;height:1px}
+.load button{background:#16191c;color:#eef1f3;border-color:#30363c}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:1px;background:#30363c;margin-top:22px;border:1px solid #30363c}
+.fig{background:#16191c;padding:14px 16px}
+.fig b{display:block;font:700 32px/1.05 "Inter Tight",sans-serif;font-variant-numeric:tabular-nums}
+.fig span{color:#9aa5ae;font-size:13px}
+.fig.hot b{color:#ff4b3e}
+#drop{position:fixed;inset:0;background:rgba(232,37,26,.18);border:6px dashed var(--red);display:none;align-items:center;justify-content:center;font:700 28px "Inter Tight",sans-serif;z-index:9;pointer-events:none}
+#drop.on{display:flex}
+.hint{color:#9aa5ae;font-size:13px;margin:14px 0 0}
+.hint code{color:#eef1f3}
+</style>
+<header>
+ <div class="wrap">
+  <div class="hrow">
+   <div>
+    <h1>ChessFish5 version comparison</h1>
+    <p id="src">Your engine against its own earlier versions: who is stronger, by how much, and how sure that is.</p>
+   </div>
+   <div class="load">
+    <label class="btn">Add folder…<input type="file" id="dir" webkitdirectory multiple></label>
+    <label class="btn" style="background:#16191c;border-color:#30363c">Add files…<input type="file" id="file" multiple accept=".txt,.csv,text/plain,text/csv"></label>
+    <button id="clear" type="button">Clear all</button>
+   </div>
+  </div>
+  <div class="figs">
+   <div class="fig hot"><b id="fBest">–</b><span id="fBestL">Biggest gain</span></div>
+   <div class="fig"><b id="fMatches">–</b><span>Matches loaded</span></div>
+   <div class="fig"><b id="fGames">–</b><span>Games played</span></div>
+   <div class="fig"><b id="fVerdict">–</b><span id="fVerdictL">Verdicts (passed / failed / open)</span></div>
+  </div>
+  <p class="hint"><b>Add folder…</b> and pick a bench folder in <code>comparetest/results</code> (or the whole results folder to load every bench at once); each folder is a separate bench you can switch between. Or add or drop the <code>…_games.txt</code> files from <code>comparetest/results</code> (plus <code>versions.csv</code> for readable version names, and if you like the <code>…_results.csv</code> files for the time setting): simply select all files in that folder. Adding a file again after more games were played updates that match. Everything is remembered in this browser.</p>
+ </div>
+</header>
+<div id="drop">Drop result files to add them</div>
+
+<style>
+.mrow{display:grid;grid-template-columns:minmax(0,21em) minmax(0,1fr) 7.5em;gap:6px 16px;align-items:center;padding:12px 8px;border-top:1px solid var(--line);cursor:pointer;border-radius:4px}
+.mrow:first-child{border-top:0}
+.mrow:hover{background:light-dark(#eef1f3,#262b30)}
+.mrow.sel{background:light-dark(#fde3e1,#3a1f1d)}
+.mname b{display:block;font-weight:600}
+.mname small{display:block;color:var(--mute);font-size:13px}
+.mname small.lbl{color:var(--ink);font-size:14px}.mname small.lbl i{font-style:normal;color:var(--mute)}
+.track{position:relative;height:26px}
+.track .zero{position:absolute;top:-4px;bottom:-4px;border-left:1px dashed var(--mute);opacity:.7}
+.track .rng{position:absolute;top:10px;height:6px;border-radius:3px;background:var(--draw);opacity:.55}
+.track .dot{position:absolute;top:6px;width:14px;height:14px;margin-left:-7px;border-radius:50%;background:var(--red);border:2px solid var(--panel)}
+.melo{text-align:end;font:700 22px/1.1 "Inter Tight",sans-serif;font-variant-numeric:tabular-nums}
+.melo small{display:block;font:500 12px Inter,sans-serif;color:var(--mute)}
+.mmeta{grid-column:2/4;display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;color:var(--mute);align-items:center}
+.chip{display:inline-flex;align-items:center;padding:2px 10px;border-radius:12px;font-weight:600;font-size:12px;color:#fff;background:var(--draw)}
+.chip.pass{background:var(--good)}.chip.fail{background:var(--win)}
+.llr{display:inline-block;width:110px;height:8px;border-radius:4px;background:light-dark(#e3e7ea,#30363c);position:relative;vertical-align:middle}
+.llr i{position:absolute;top:0;bottom:0;border-radius:4px}
+.llr::after{content:"";position:absolute;left:50%;top:-3px;bottom:-3px;border-left:1px solid var(--mute)}
+.axis{display:flex;justify-content:space-between;color:var(--mute);font-size:12px;margin:6px 7.5em 0 calc(21em + 24px);font-variant-numeric:tabular-nums}
+.sprt{display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:14px;color:var(--mute);margin-top:12px}
+.sprt label{display:inline-flex;gap:6px;align-items:center}
+@media(max-width:700px){.mrow{grid-template-columns:minmax(0,1fr) 6.5em}.track{grid-column:1/3;order:3}.mmeta{grid-column:1/3;order:4}.axis{margin:6px 0 0}}
+</style>
+<section class="wrap sec" id="matchSec">
+ <div style="display:flex;flex-wrap:wrap;gap:10px 20px;align-items:center;justify-content:space-between;margin-bottom:14px"><h2 style="margin:0">Matches</h2><label id="benchL" hidden style="display:inline-flex;gap:10px;align-items:center;font-size:14px;color:var(--mute)">Bench <select id="bench" aria-label="Bench (results folder) to show"></select></label></div>
+ <div class="card">
+  <div id="matches"><p class="note">No results yet. Use “Add results…” or drop your files anywhere on this page.</p></div>
+  <div class="axis" id="axis"></div>
+  <p class="note">Dot: how many Elo the challenger is stronger (right) or weaker (left) than the opponent. Bar: 95% range; the real value is very likely inside it. The bar under each match is the SPRT: it ends the test at the right edge (PASSED, challenger better) or the left edge (FAILED).</p>
+  <div class="sprt">SPRT settings (as in settings.hpp):
+   <label>Elo0 <input type="number" id="e0" value="0" step="1"></label>
+   <label>Elo1 <input type="number" id="e1" value="10" step="1"></label>
+   <label>α <input type="number" id="al" value="0.05" step="0.01" min="0.001" max="0.5"></label>
+   <label>β <input type="number" id="be" value="0.05" step="0.01" min="0.001" max="0.5"></label>
+  </div>
+ </div>
+</section>
+
+<style>
+.rk{display:grid;grid-template-columns:2em minmax(0,21em) minmax(0,1fr) 8.5em;gap:4px 14px;align-items:center;padding:10px 6px;border-top:1px solid var(--line)}
+.rk:first-child{border-top:0}
+.rk .pos{font:700 20px "Inter Tight",sans-serif;color:var(--mute)}
+.rk .nm b{display:block;font-weight:600}.rk .nm .lbl{font-weight:400}.rk .nm small{color:var(--mute);font-size:13px}
+.rk .el{text-align:end;font:700 22px/1.1 "Inter Tight",sans-serif;font-variant-numeric:tabular-nums}
+.rk .el small{display:block;font:500 12px Inter,sans-serif;color:var(--mute)}
+.rk.anc .dot{background:var(--ink)}
+.raxis{position:relative;height:18px;color:var(--mute);font-size:12px;font-variant-numeric:tabular-nums}
+.raxis span{position:absolute;top:0;transform:translateX(-50%);white-space:nowrap}
+#rankSec .shead{display:flex;flex-wrap:wrap;gap:10px 20px;align-items:center;justify-content:space-between;margin-bottom:14px}
+#rankSec .shead h2{margin:0}
+#rankSec label{display:inline-flex;gap:10px;align-items:center;font-size:14px;color:var(--mute)}
+@media(max-width:700px){.rk{grid-template-columns:2em minmax(0,1fr) 6.5em}.rk .track,.rk .raxis{grid-column:2/4;order:4}}
+</style>
+<section class="wrap sec" id="rankSec" hidden>
+ <div class="shead"><h2>Ranking</h2><label>Elo relative to <select id="anchor" aria-label="Version that counts as 0"></select></label></div>
+ <div class="card">
+  <div id="ranks"></div>
+  <div class="rk" style="border:0;padding-top:0"><span></span><span></span><div class="raxis" id="raxis"></div><span></span></div>
+  <p class="note" id="rankNote">One Elo per version, worked out from all loaded matches together, so versions that never met are compared through the ones they both played. Bar: approximate 95% range. Matches played at different time settings are mixed here; load only one setting's files for a clean comparison.</p>
+ </div>
+</section>
+
+<style>
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr));gap:20px}
+.grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:20px;margin-top:20px}
+svg.chart{width:100%;height:240px;display:block;cursor:crosshair}
+svg text{font:12px Inter,sans-serif;fill:var(--mute)}
+.rows .r{display:grid;grid-template-columns:minmax(0,8em) minmax(0,1fr) 7.5em;gap:10px;align-items:center;padding:6px 0;font-size:14px}
+.rows .r .v{text-align:end;font-variant-numeric:tabular-nums;color:var(--mute)}
+.stack{display:flex;height:16px;border-radius:3px;overflow:hidden;background:light-dark(#e3e7ea,#30363c)}
+.stack i{display:block;height:100%}
+.bar{height:16px;border-radius:3px;background:var(--red)}
+.key{display:flex;gap:14px;font-size:13px;color:var(--mute);margin-top:10px}
+.key .k{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:middle}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{font-weight:600;color:var(--mute);font-size:13px}
+td.n{text-align:end;font-variant-numeric:tabular-nums}
+#selTitle small{font:500 15px Inter,sans-serif;color:var(--mute);margin-left:8px}
+</style>
+<section class="wrap sec" id="detSec" hidden>
+ <h2 id="selTitle">Selected match</h2>
+ <div class="grid2">
+  <div class="card"><h2 style="font-size:18px">Elo difference as games came in</h2><svg class="chart" id="trend" role="img" aria-label="Running Elo estimate"></svg><p class="note">Red: estimate after each game. Shaded: 95% range. Ticks along the bottom: each game's result for the challenger. Click to replay that game.</p></div>
+  <div class="card"><h2 style="font-size:18px">SPRT progress</h2><svg class="chart" id="llrc" role="img" aria-label="SPRT log-likelihood ratio"></svg><p class="note">The test stops when the line reaches the top line (PASSED: challenger at least Elo1 better) or the bottom line (FAILED: not better than Elo0).</p></div>
+ </div>
+ <div class="grid3">
+  <div class="card"><h2 style="font-size:18px">Result by colour</h2><div class="rows" id="colours"></div>
+   <div class="key"><span><span class="k" style="background:var(--win)"></span>Win</span><span><span class="k" style="background:var(--draw)"></span>Draw</span><span><span class="k" style="background:var(--loss)"></span>Loss</span></div></div>
+  <div class="card"><h2 style="font-size:18px">How games ended</h2><div class="rows" id="reasons"></div></div>
+  <div class="card"><h2 style="font-size:18px">Game length</h2><svg class="chart" id="lengths" style="height:180px;cursor:default" role="img" aria-label="Game length histogram"></svg></div>
+ </div>
+ <div class="card" style="margin-top:20px"><h2 style="font-size:18px">Score per opening</h2><div class="scroll"><table class="stack-t"><thead><tr><th>Opening</th><th>Games</th><th>Challenger as white</th><th>Challenger as black</th><th>Score</th></tr></thead><tbody id="opens"></tbody></table></div><p class="note">Each opening is played twice, once with each colour. Openings where the challenger scores clearly worse can show where a change hurts.</p></div>
+</section>
+
+<style>
+.gv{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,420px);gap:20px;align-items:start}
+@media(max-width:900px){.gv{grid-template-columns:minmax(0,1fr)}}
+.filters{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:12px}
+.tbox{max-height:520px;overflow:auto}
+#gbody tr{cursor:pointer}
+#gbody tr:hover{background:light-dark(#eef1f3,#262b30)}
+#gbody tr.sel{background:light-dark(#fde3e1,#3a1f1d)}
+.res{font-weight:600}.res.w{color:var(--win)}.res.l{color:var(--loss)}.res.d{color:var(--draw)}
+.board{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));grid-template-rows:repeat(8,minmax(0,1fr));aspect-ratio:1;border:2px solid var(--ink);border-radius:2px;overflow:hidden;container-type:inline-size}
+.board div{display:flex;align-items:center;justify-content:center;font-size:10cqw;line-height:1;position:relative;user-select:none}
+.board .l{background:var(--lsq)}.board .d{background:var(--dsq)}
+.board .h::after{content:"";position:absolute;inset:0;background:var(--hl)}
+.board span{position:relative;z-index:1}
+.board .w{color:#fff;text-shadow:0 0 2px #000,0 0 1px #000,0 0 1px #000}.board .b{color:#000}
+.who{font-weight:600;margin:6px 0;display:flex;justify-content:space-between;gap:8px}
+.who{flex-wrap:wrap;row-gap:2px}
+.who small{color:var(--mute);font-weight:500}
+.who small.col{white-space:nowrap}
+.who .lab{font-weight:400}
+.ctrl{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.ctrl button{flex:1;min-width:44px}
+#moves{max-height:160px;overflow:auto;font-size:14px;margin-top:10px;line-height:1.9;font-variant-numeric:tabular-nums}
+#moves span{padding:2px 5px;border-radius:4px;cursor:pointer}
+#moves span.cur{background:var(--red);color:#fff}
+#moves b{color:var(--mute);font-weight:500;margin-left:6px}
+</style>
+<section class="wrap sec" id="gamesSec" style="padding-bottom:40px" hidden>
+ <h2>Games</h2>
+ <div class="gv">
+  <div class="card">
+   <div class="filters">
+    <select id="fRes" aria-label="Filter by result"><option value="">All results</option><option value="w">Challenger won</option><option value="d">Draws</option><option value="l">Challenger lost</option></select>
+    <select id="fCol" aria-label="Filter by colour"><option value="">Both colours</option><option value="w">Challenger white</option><option value="b">Challenger black</option></select>
+    <select id="fWhy" aria-label="Filter by how the game ended"><option value="">Any ending</option></select>
+   </div>
+   <div class="tbox scroll"><table><thead><tr><th>#</th><th>White</th><th>Black</th><th>Result</th><th>Ended by</th><th>Moves</th></tr></thead><tbody id="gbody"></tbody></table></div>
+   <p class="note" id="gcount"></p>
+  </div>
+  <div class="card" id="viewer">
+   <div class="who" id="topName">–</div>
+   <div class="board" id="board" aria-label="Chess board"></div>
+   <div class="who" id="botName">–</div>
+   <div class="ctrl"><button id="bStart" type="button" aria-label="Start">⏮</button><button id="bPrev" type="button" aria-label="Previous move">◀</button><button id="bNext" type="button" aria-label="Next move">▶</button><button id="bEnd" type="button" aria-label="End">⏭</button><button id="bFlip" type="button" aria-label="Flip board">⇅</button></div>
+   <div id="moves"></div>
+   <p class="note">Arrow keys step through the game.</p>
+  </div>
+ </div>
+</section>
+<div id="tip"></div>
+
+<script>
+{
+// ------------------------------------------------------------------ helpers
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = (x, d = 0) => (x > 0 ? '+' : x < 0 ? '−' : '±') + Math.abs(x).toFixed(d);
+// range ends: very lopsided small samples give huge numbers that mean nothing exact
+const fmtB = x => Math.abs(x) >= 1000 ? (x > 0 ? '> +1000' : '< −1000') : fmt(x);
+const tip = $('tip');
+function showTip(e, html) { tip.innerHTML = html; tip.style.display = 'block'; const x = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8); tip.style.left = x + 'px'; tip.style.top = (e.clientY + 14) + 'px'; }
+function hideTip() { tip.style.display = 'none'; }
+
+const OPENING_NAMES = {
+ "e2e4 e7e5 g1f3 b8c6 f1b5 a7a6":"Ruy Lopez","e2e4 e7e5 g1f3 b8c6 f1c4 f8c5":"Italian","e2e4 c7c5 g1f3 d7d6 d2d4 c5d4":"Sicilian",
+ "e2e4 c7c5 g1f3 b8c6 d2d4 c5d4":"Sicilian, Nc6","e2e4 e7e6 d2d4 d7d5 b1c3 f8b4":"French Winawer","e2e4 e7e6 d2d4 d7d5 e4e5 c7c5":"French Advance",
+ "e2e4 c7c6 d2d4 d7d5 b1c3 d5e4":"Caro-Kann","e2e4 d7d5 e4d5 d8d5 b1c3 d5a5":"Scandinavian","e2e4 g8f6 e4e5 f6d5 d2d4 d7d6":"Alekhine",
+ "e2e4 d7d6 d2d4 g8f6 b1c3 g7g6":"Pirc","d2d4 d7d5 c2c4 e7e6 b1c3 g8f6":"Queen's Gambit Declined","d2d4 d7d5 c2c4 c7c6 g1f3 g8f6":"Slav",
+ "d2d4 d7d5 c2c4 d5c4 g1f3 g8f6":"Queen's Gambit Accepted","d2d4 g8f6 c2c4 g7g6 b1c3 f8g7":"King's Indian","d2d4 g8f6 c2c4 e7e6 b1c3 f8b4":"Nimzo-Indian",
+ "d2d4 g8f6 c2c4 e7e6 g1f3 b7b6":"Queen's Indian","d2d4 f7f5 g2g3 g8f6 f1g2 g7g6":"Dutch","d2d4 d7d5 g1f3 g8f6 c1f4 e7e6":"London",
+ "c2c4 e7e5 b1c3 g8f6 g1f3 b8c6":"English","g1f3 d7d5 g2g3 g8f6 f1g2 e7e6":"Reti","e2e4 e7e5 f2f4 e5f4 g1f3 g7g5":"King's Gambit",
+ "e2e4 e7e5 g1f3 g8f6 f3e5 d7d6":"Petrov","e2e4 c7c5 b1c3 b8c6 g2g3 g7g6":"Closed Sicilian","e2e4 e7e5 g1f3 b8c6 d2d4 e5d4":"Scotch",
+ "d2d4 g8f6 c2c4 c7c5 d4d5 e7e6":"Benoni","d2d4 g8f6 c1g5 e7e6 e2e4 h7h6":"Trompowsky","c2c4 c7c5 g1f3 g8f6 b1c3 b8c6":"Symmetrical English",
+ "e2e4 c7c6 d2d4 d7d5 e4e5 c8f5":"Caro-Kann Advance","d2d4 d7d5 c2c4 e7e6 g1f3 c7c6":"Semi-Slav","e2e4 b7b6 d2d4 c8b7 f1d3 e7e6":"Owen"};
+
+// ------------------------------------------------------------------ statistics (same maths as CompareTest.cpp)
+const scoreToElo = s => -400 * Math.log10(1 / s - 1);
+const eloToScore = e => 1 / (1 + Math.pow(10, -e / 400));
+function stats(w, d, l) {
+ const n = w + d + l, out = { n, w, d, l, score: n ? (w + 0.5 * d) / n : 0, ok: false };
+ if (!n) return out;
+ const m = out.score;
+ if (m <= 0 || m >= 1) return out;
+ const v = (w * (1 - m) ** 2 + d * (0.5 - m) ** 2 + l * m * m) / n;
+ out.v = v;
+ if (n < 2 || v <= 1e-9) return out;
+ const se = Math.sqrt(v / n);
+ out.ok = true; out.elo = scoreToElo(m);
+ out.lo = scoreToElo(Math.max(1e-6, m - 1.96 * se)); out.hi = scoreToElo(Math.min(1 - 1e-6, m + 1.96 * se));
+ return out;
+}
+function sprtCfg() { const g = (id, d) => { const x = parseFloat($(id).value); return isFinite(x) ? x : d; }; return { e0: g('e0', 0), e1: g('e1', 10), a: g('al', .05), b: g('be', .05) }; }
+function llr(w, d, l, c) {
+ const n = w + d + l; if (n < 2) return 0;
+ const m = (w + 0.5 * d) / n, v = (w * (1 - m) ** 2 + d * (0.5 - m) ** 2 + l * m * m) / n;
+ if (v <= 1e-9) return 0;
+ const s0 = eloToScore(c.e0), s1 = eloToScore(c.e1);
+ return n * (s1 - s0) * (2 * m - s0 - s1) / (2 * v);
+}
+const bounds = c => ({ lo: Math.log(c.b / (1 - c.a)), hi: Math.log((1 - c.b) / c.a) });
+
+// ------------------------------------------------------------------ parsing
+// games file: "[time] game N | White - Black | 1-0 (reason)" then a line of UCI moves
+const HEAD = /^\[([^\]]+)\] game (\d+) \| (.+?) - (.+?) \| (1-0|0-1|1\/2-1\/2) \((.*)\)\s*$/;
+function parseGames(text, fileName) {
+ const m = fileName.match(/^(.+?)-vs-(.+?)_games\.txt$/i);
+ const chalId = m ? m[1] : 'challenger', oppId = m ? m[2] : 'opponent';
+ const chalName = chalId.split('@')[0], oppName = oppId.split('@')[0];
+ const lines = text.split(/\r?\n/), games = [];
+ for (let i = 0; i < lines.length; i++) {
+  const h = lines[i].match(HEAD); if (!h) continue;
+  let mv = ''; for (let j = i + 1; j < lines.length; j++) { if (lines[j].trim() === '') continue; if (!HEAD.test(lines[j])) mv = lines[j].trim(); break; }
+  const white = h[3], black = h[4];
+  const chalWhite = white === chalName ? true : black === chalName ? false : white !== oppName;
+  const res = h[5];
+  const r = res === '1/2-1/2' ? 'd' : ((res === '1-0') === chalWhite ? 'w' : 'l');
+  games.push({ time: h[1], num: +h[2], white, black, res, r, reason: h[6], chalWhite, moves: mv ? mv.split(/\s+/) : [] });
+ }
+ return { key: chalId + ' vs ' + oppId, chalId, oppId, chalName, oppName, games };
+}
+// CSV with quoted fields ("a, b" and "" for a quote inside)
+function csvRows(text) {
+ const rows = []; let row = [], cur = '', q = false;
+ for (let i = 0; i < text.length; i++) {
+  const c = text[i];
+  if (q) { if (c === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += c; }
+  else if (c === '"') q = true;
+  else if (c === ',') { row.push(cur); cur = ''; }
+  else if (c === '\n') { row.push(cur); rows.push(row); row = []; cur = ''; }
+  else if (c !== '\r') cur += c;
+ }
+ if (cur || row.length) { row.push(cur); rows.push(row); }
+ return rows;
+}
+// versions.csv: id -> { label, desc } for readable names
+let vinfo = {};
+function parseVersions(text) {
+ const rows = csvRows(text), head = rows.shift() || [], out = {};
+ for (const r of rows) { const o = {}; head.forEach((h, i) => o[h] = r[i] || ''); if (o.id) out[o.id] = o; }
+ return out;
+}
+// readable description of a version: its label, else its commit message (shortened)
+function vtext(id) {
+ const v = vinfo[id]; if (!v) return '';
+ if (v.label) return v.label;
+ let d = (v.description || '').replace(/^(chore|feat|fix|refactor)(\([^)]*\))?:\s*/i, '');   // "chore: ..."
+ d = d.replace(new RegExp('^' + (v.name || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\.\\d+)?\\b[\\s:,-]*', 'i'), ''); // "v7 ..." when the name is v7
+ d = d.split(/;| \(/)[0].trim();                                                         // first part only
+ if (d.length > 60) d = d.slice(0, 58).replace(/[\s,]+\S*$/, '') + '…';
+ return d ? d[0].toUpperCase() + d.slice(1) : '';
+}
+// hover text for a version name: label, ID@commit, and the commit message when it says more
+function vtip(id) {
+ const v = vinfo[id] || {}, name = id.split('@')[0];
+ let h = `<b>${esc(name)}</b>${v.label ? ' · ' + esc(v.label) : ''}<br><span class="tq">${esc(id)}${v.ref && v.ref !== name ? ' · ' + esc(v.ref) : ''}</span>`;
+ if (v.options) h += `<br>Options: <b>${esc(v.options)}</b>`;
+ if (v.description && v.description !== v.label) h += `<br>${esc(v.description)}`;
+ if (!vinfo[id]) h += `<br><span class="tq">Add versions.csv from the results folder for descriptions.</span>`;
+ return h;
+}
+function parseCsv(text) { // last line wins: move time and depth for this match
+ const lines = text.trim().split(/\r?\n/); if (lines.length < 2) return null;
+ const head = lines[0].split(','), last = lines[lines.length - 1].match(/("([^"]*)"|[^,]*)(,|$)/g).map(s => s.replace(/,$/, '').replace(/^"|"$/g, ''));
+ const o = {}; head.forEach((h, i) => o[h] = last[i]); return o;
+}
+
+// ------------------------------------------------------------------ state (kept in this browser)
+const STORE = 'chessfish-compare-v1';
+let files = {}; // file name -> text
+try { files = JSON.parse(localStorage.getItem(STORE) || '{}') || {}; } catch (e) { files = {}; }
+const save = () => { try { localStorage.setItem(STORE, JSON.stringify(files)); } catch (e) {} };
+let matches = [], selKey = null, selGame = null;
+
+// Files are stored as "<bench folder>/<file name>" (or just the file name for the results folder
+// itself), so benches with the same versions don't overwrite each other.
+const benchOf = key => key.includes('/') ? key.slice(0, key.lastIndexOf('/')) : '';
+const baseOf = key => key.slice(key.lastIndexOf('/') + 1);
+let curBench = null;
+try { curBench = localStorage.getItem(STORE + '-bench'); } catch (e) {}
+function rebuild() {
+ const benches = [...new Set(Object.keys(files).map(benchOf))].sort();
+ if (!benches.includes(curBench)) curBench = benches.length ? benches[benches.length - 1] : '';
+ $('benchL').hidden = benches.length < 2;
+ $('bench').innerHTML = benches.map(b => `<option value="${esc(b)}"${b === curBench ? ' selected' : ''}>${esc(b || 'results folder itself')}</option>`).join('');
+ const mine = Object.entries(files).filter(([k]) => benchOf(k) === curBench).map(([k, t]) => [baseOf(k), t]);
+ const byKey = {};
+ for (const [name, text] of mine) {
+  if (/_games\.txt$/i.test(name)) { const p = parseGames(text, name); byKey[p.key] = Object.assign(byKey[p.key] || {}, p); }
+ }
+ for (const [name, text] of mine) {
+  const m = name.match(/^(.+?)-vs-(.+?)_results\.csv$/i);
+  if (m) { const k = m[1] + ' vs ' + m[2]; if (byKey[k]) byKey[k].csv = parseCsv(text); }
+ }
+ vinfo = {};
+ for (const [name, text] of mine) if (/^versions\.csv$/i.test(name)) Object.assign(vinfo, parseVersions(text));
+ matches = Object.values(byKey).filter(x => x.games && x.games.length);
+ if (!matches.find(x => x.key === selKey)) selKey = matches.length ? matches[matches.length - 1].key : null;
+ render();
+}
+
+// ------------------------------------------------------------------ rendering: header and match list
+function render() {
+ const c = sprtCfg(), b = bounds(c);
+ let games = 0, pass = 0, fail = 0, best = null;
+ for (const m of matches) {
+  let w = 0, d = 0, l = 0; m.games.forEach(g => g.r === 'w' ? w++ : g.r === 'd' ? d++ : l++);
+  m.st = stats(w, d, l); m.llr = llr(w, d, l, c);
+  m.verdict = m.llr >= b.hi ? 'pass' : m.llr <= b.lo ? 'fail' : 'open';
+  games += m.st.n; if (m.verdict === 'pass') pass++; if (m.verdict === 'fail') fail++;
+  if (m.st.ok && m.st.n >= 20 && (!best || m.st.elo > best.st.elo)) best = m; // headline only from matches with enough games
+ }
+ $('fMatches').textContent = matches.length || '–';
+ $('fGames').textContent = games ? games.toLocaleString() : '–';
+ $('fVerdict').textContent = matches.length ? `${pass} / ${fail} / ${matches.length - pass - fail}` : '–';
+ $('fBest').textContent = best ? fmt(best.st.elo) + ' Elo' : '–';
+ $('fBestL').textContent = best ? `Biggest gain: ${best.chalName} vs ${best.oppName}` : 'Biggest gain (needs a match with 20+ games)';
+
+ // shared Elo axis
+ let span = 100;
+ for (const m of matches) if (m.st.ok) span = Math.max(span, Math.min(600, Math.abs(m.st.lo), Math.abs(m.st.hi)));
+ span = Math.ceil(span / 50) * 50;
+ const pos = x => Math.max(0, Math.min(100, (x + span) / (2 * span) * 100));
+ $('axis').innerHTML = matches.length ? [-span, -span / 2, 0, span / 2, span].map(v => `<span>${v > 0 ? '+' : ''}${v}</span>`).join('') : '';
+
+ $('matches').innerHTML = matches.length ? matches.map(m => {
+  const s = m.st, ok = s.ok;
+  const tc = m.csv ? (+m.csv.move_ms > 0 ? `${m.csv.move_ms} ms/move` : `depth ${m.csv.depth}`) : '';
+  const lp = Math.max(0, Math.min(100, (m.llr - b.lo) / (b.hi - b.lo) * 100));
+  const llrBar = lp >= 50 ? `<i style="left:50%;width:${lp - 50}%;background:var(--good)"></i>` : `<i style="left:${lp}%;width:${50 - lp}%;background:var(--win)"></i>`;
+  const chip = m.verdict === 'pass' ? '<span class="chip pass">PASSED</span>' : m.verdict === 'fail' ? '<span class="chip fail">FAILED</span>' : '<span class="chip">running / open</span>';
+  return `<div class="mrow${m.key === selKey ? ' sel' : ''}" data-k="${esc(m.key)}" tabindex="0" role="button">
+   <div class="mname"><b>${esc(m.chalName)} vs ${esc(m.oppName)}</b>${vtext(m.chalId) || vtext(m.oppId) ? `<small class="lbl">${esc(vtext(m.chalId) || m.chalId)} <i>vs</i> ${esc(vtext(m.oppId) || m.oppId)}</small>` : ''}<small>${esc(m.chalId)} vs ${esc(m.oppId)}</small></div>
+   <div class="track"><div class="zero" style="left:${pos(0)}%"></div>${ok ? `<div class="rng" style="left:${pos(s.lo)}%;width:${pos(s.hi) - pos(s.lo)}%"></div><div class="dot" style="left:${pos(s.elo)}%"></div>` : ''}</div>
+   <div class="melo">${ok ? fmt(s.elo) : 'n/a'}<small>${ok ? `${fmtB(s.lo)} to ${fmtB(s.hi)}` : 'too few games'}</small></div>
+   <div class="mmeta">${chip}<span class="llr" title="SPRT: ${m.llr.toFixed(2)} of ${b.lo.toFixed(2)} … ${b.hi.toFixed(2)}">${llrBar}</span><span>LLR ${m.llr.toFixed(2)}</span><span>+${s.w} =${s.d} −${s.l} (${s.n} games, ${(100 * s.score).toFixed(1)}%)</span>${tc ? `<span>${esc(tc)}</span>` : ''}</div>
+  </div>`;
+ }).join('') : '<p class="note">No results yet. Use “Add results…” or drop your files anywhere on this page.</p>';
+ renderRanking();
+ renderDetail();
+}
+
+// ------------------------------------------------------------------ ranking over all versions
+// Maximum likelihood (same as CompareTest.cpp): one Elo per version so the expected scores fit
+// all match results together. Each pair gets one virtual draw, so a version that won or lost
+// every game still gets a finite number.
+function ranking(ms) {
+ const ids = [...new Set(ms.flatMap(m => [m.chalId, m.oppId]))];
+ const ix = Object.fromEntries(ids.map((id, i) => [id, i]));
+ const pr = ms.map(m => ({ a: ix[m.chalId], b: ix[m.oppId], n: m.st.n + 1, p: m.st.w + 0.5 * m.st.d + 0.5 }));
+ const r = ids.map(() => 0), k = Math.log(10) / 400;
+ for (let it = 0; it < 2000; it++) {
+  let ch = 0;
+  for (let v = 1; v < ids.length; v++) {
+   let g = 0, info = 0;
+   for (const x of pr) {
+    if (x.a !== v && x.b !== v) continue;
+    const pts = x.a === v ? x.p : x.n - x.p, e = eloToScore(r[v] - r[x.a === v ? x.b : x.a]);
+    g += pts - x.n * e; info += x.n * e * (1 - e) * k;
+   }
+   if (info <= 0) continue;
+   const step = Math.max(-100, Math.min(100, g / info)); r[v] += step; ch = Math.max(ch, Math.abs(step));
+  }
+  if (ch < 0.01) break;
+ }
+ const games = ids.map((_, v) => ms.reduce((a, m) => a + (ix[m.chalId] === v || ix[m.oppId] === v ? m.st.n : 0), 0));
+ // approximate range: Fisher information of each version's own games (ignores uncertainty of the others)
+ const info = ids.map((_, v) => pr.reduce((a, x) => { if (x.a !== v && x.b !== v) return a; const e = eloToScore(r[x.a] - r[x.b]); return a + x.n * e * (1 - e) * k * k; }, 0));
+ const err = info.map(x => x > 0 ? 1.96 / Math.sqrt(x) : Infinity);
+ // which versions are connected (directly or through others) to each version
+ const adj = ids.map(() => new Set()); pr.forEach(x => { adj[x.a].add(x.b); adj[x.b].add(x.a); });
+ const reach = s => { const seen = new Set([s]), st = [s]; while (st.length) for (const y of adj[st.pop()]) if (!seen.has(y)) { seen.add(y); st.push(y); } return seen; };
+ return { ids, r, err, games, reach };
+}
+let anchorId = null;
+function renderRanking() {
+ const ms = matches.filter(m => m.st.n > 0);
+ const ids = [...new Set(ms.flatMap(m => [m.chalId, m.oppId]))];
+ $('rankSec').hidden = ids.length < 3;
+ if (ids.length < 3) return;
+ const R = ranking(ms);
+ if (!R.ids.includes(anchorId)) { // default: the version in the most matches
+  const cnt = R.ids.map(id => ms.filter(m => m.chalId === id || m.oppId === id).length);
+  anchorId = R.ids[cnt.indexOf(Math.max(...cnt))];
+ }
+ $('anchor').innerHTML = R.ids.map(id => `<option value="${esc(id)}"${id === anchorId ? ' selected' : ''}>${esc(id)}</option>`).join('');
+ const a = R.ids.indexOf(anchorId), ok = R.reach(a);
+ const rows = R.ids.map((id, v) => ({ id, v, elo: R.r[v] - R.r[a], err: v === a ? 0 : R.err[v], games: R.games[v], conn: ok.has(v) }));
+ const inn = rows.filter(x => x.conn).sort((x, y) => y.elo - x.elo), out = rows.filter(x => !x.conn);
+ let lo = Math.min(...inn.map(x => x.elo - Math.min(x.err, 400))), hi = Math.max(...inn.map(x => x.elo + Math.min(x.err, 400)));
+ const pad = Math.max(20, (hi - lo) * .06); lo = Math.floor((lo - pad) / 50) * 50; hi = Math.ceil((hi + pad) / 50) * 50;
+ const X = x => Math.max(0, Math.min(100, (x - lo) / (hi - lo) * 100));
+ $('ranks').innerHTML = inn.map((x, i) => {
+  const name = x.id.split('@')[0];
+  const lab = vtext(x.id);
+  return `<div class="rk${x.v === a ? ' anc' : ''}"><span class="pos">${i + 1}</span><div class="nm"><b>${esc(name)}${lab ? ` <span class="lbl">· ${esc(lab)}</span>` : ''}</b><small>${esc(x.id)} · ${x.games} games</small></div>
+  <div class="track"><div class="zero" style="left:${X(0)}%"></div>${x.v !== a && isFinite(x.err) ? `<div class="rng" style="left:${X(x.elo - x.err)}%;width:${X(x.elo + x.err) - X(x.elo - x.err)}%"></div>` : ''}<div class="dot" style="left:${X(x.elo)}%"></div></div>
+  <div class="el">${x.v === a ? '0' : fmt(x.elo)}<small>${x.v === a ? 'reference' : isFinite(x.err) ? '± ' + Math.round(x.err) : ''}</small></div></div>`;
+ }).join('') + (out.length ? `<p class="note">Not connected to ${esc(anchorId)} by any match, so not rated here: ${out.map(x => esc(x.id)).join(', ')}.</p>` : '');
+ // scale labels at round values, placed exactly where those values are on the bars
+ const stepV = [50, 100, 200, 250, 500, 1000].find(x => (hi - lo) / x <= 6) || 1000, tv = [];
+ for (let v = Math.ceil(lo / stepV) * stepV; v <= hi; v += stepV) tv.push(v);
+ $('raxis').innerHTML = tv.map(v => `<span style="left:${X(v)}%">${v > 0 ? '+' : ''}${v}</span>`).join('');
+}
+$('anchor').onchange = e => { anchorId = e.target.value; renderRanking(); };
+
+// ------------------------------------------------------------------ selected match
+function svgSize(svg) { const w = svg.clientWidth || 500, h = svg.clientHeight || 240; svg.setAttribute('viewBox', `0 0 ${w} ${h}`); return [w, h]; }
+function renderDetail() {
+ const m = matches.find(x => x.key === selKey);
+ $('detSec').hidden = $('gamesSec').hidden = !m;
+ if (!m) return;
+ const la = vtext(m.chalId), lb = vtext(m.oppId);
+ $('selTitle').innerHTML = `${esc(m.chalName)} vs ${esc(m.oppName)}<small>${la || lb ? esc(la || m.chalId) + ' vs ' + esc(lb || m.oppId) + ' · ' : ''}${esc(m.chalId)} vs ${esc(m.oppId)}</small>`;
+ const c = sprtCfg(), b = bounds(c);
+ // running series in the order games finished
+ let w = 0, d = 0, l = 0;
+ m.series = m.games.map(g => { g.r === 'w' ? w++ : g.r === 'd' ? d++ : l++; const s = stats(w, d, l); return { s, llr: llr(w, d, l, c), g }; });
+ drawTrend(m); drawLlr(m, b);
+ // colours
+ const col = [true, false].map(cw => { const gs = m.games.filter(g => g.chalWhite === cw); return { label: cw ? 'As white' : 'As black', w: gs.filter(g => g.r === 'w').length, d: gs.filter(g => g.r === 'd').length, l: gs.filter(g => g.r === 'l').length }; });
+ $('colours').innerHTML = col.map(x => { const n = x.w + x.d + x.l || 1; return `<div class="r"><span>${x.label}</span><div class="stack"><i style="width:${x.w / n * 100}%;background:var(--win)"></i><i style="width:${x.d / n * 100}%;background:var(--draw)"></i><i style="width:${x.l / n * 100}%;background:var(--loss)"></i></div><span class="v">+${x.w} =${x.d} −${x.l}</span></div>`; }).join('');
+ // reasons
+ const why = {}; m.games.forEach(g => { const k = g.reason.replace(/ \(.*$/, ''); why[k] = (why[k] || 0) + 1; });
+ const wmax = Math.max(1, ...Object.values(why));
+ $('reasons').innerHTML = Object.entries(why).sort((a, b2) => b2[1] - a[1]).map(([k, n]) => `<div class="r"><span>${esc(k)}</span><div><div class="bar" style="width:${n / wmax * 100}%"></div></div><span class="v">${n}</span></div>`).join('');
+ $('fWhy').innerHTML = '<option value="">Any ending</option>' + Object.keys(why).sort().map(k => `<option value="${esc(k)}">${esc(k)}</option>`).join('');
+ drawLengths(m);
+ // openings
+ const op = {};
+ m.games.forEach(g => { const k = g.moves.slice(0, 6).join(' '); (op[k] = op[k] || []).push(g); });
+ const cell = gs => { const ww = gs.filter(g => g.r === 'w').length, dd = gs.filter(g => g.r === 'd').length, ll = gs.filter(g => g.r === 'l').length; return gs.length ? `+${ww} =${dd} −${ll}` : '–'; };
+ $('opens').innerHTML = Object.entries(op).map(([k, gs]) => ({ k, gs, sc: gs.reduce((a, g) => a + (g.r === 'w' ? 1 : g.r === 'd' ? .5 : 0), 0) / gs.length }))
+  .sort((a, b2) => a.sc - b2.sc).map(o => `<tr><td>${esc(OPENING_NAMES[o.k] || o.k)}</td><td class="n">${o.gs.length}</td><td>${cell(o.gs.filter(g => g.chalWhite))}</td><td>${cell(o.gs.filter(g => !g.chalWhite))}</td><td class="n" style="color:${o.sc > .5 ? 'var(--good)' : o.sc < .5 ? 'var(--win)' : 'var(--mute)'}">${(o.sc * 100).toFixed(0)}%</td></tr>`).join('');
+ renderGames();
+}
+
+function drawTrend(m) {
+ const svg = $('trend'), [W, H] = svgSize(svg), L = 44, R = 10, T = 10, B = 28;
+ const pts = m.series, n = pts.length;
+ let lim = 100; pts.forEach(p => { if (p.s.ok && p.s.n >= 6) lim = Math.max(lim, Math.min(400, Math.abs(p.s.lo), Math.abs(p.s.hi))); });
+ lim = Math.ceil(lim / 50) * 50;
+ const X = i => L + (n > 1 ? i / (n - 1) : .5) * (W - L - R), Y = v => T + (lim - Math.max(-lim, Math.min(lim, v))) / (2 * lim) * (H - T - B);
+ let band = '', line = '';
+ const ok = pts.map((p, i) => [p, i]).filter(([p]) => p.s.ok);
+ if (ok.length) {
+  band = 'M' + ok.map(([p, i]) => `${X(i)},${Y(p.s.hi)}`).join('L') + 'L' + ok.slice().reverse().map(([p, i]) => `${X(i)},${Y(p.s.lo)}`).join('L') + 'Z';
+  line = 'M' + ok.map(([p, i]) => `${X(i)},${Y(p.s.elo)}`).join('L');
+ }
+ const ticks = [-lim, -lim / 2, 0, lim / 2, lim];
+ const tw = Math.max(1, (W - L - R) / Math.max(1, n) - 1);
+ svg.innerHTML = ticks.map(v => `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)" ${v === 0 ? '' : 'stroke-dasharray="3 4"'}/><text x="${L - 6}" y="${Y(v) + 4}" text-anchor="end">${v > 0 ? '+' : ''}${v}</text>`).join('')
+  + `<path d="${band}" fill="var(--red)" opacity=".15"/><path d="${line}" fill="none" stroke="var(--red)" stroke-width="2"/>`
+  + pts.map((p, i) => `<rect x="${X(i) - tw / 2}" y="${H - B + 6}" width="${tw}" height="8" fill="var(--${p.g.r === 'w' ? 'win' : p.g.r === 'd' ? 'draw' : 'loss'})"/>`).join('')
+  + `<text x="${W - R}" y="${H - 2}" text-anchor="end">${n} games</text><line id="tl" y1="${T}" y2="${H - B}" stroke="var(--mute)" opacity="0"/>`;
+ svg.onmousemove = e => {
+  const r = svg.getBoundingClientRect(), x = (e.clientX - r.left) * W / r.width, i = Math.max(0, Math.min(n - 1, Math.round((x - L) / Math.max(1, W - L - R) * (n - 1))));
+  const p = pts[i]; if (!p) return; const tl = svg.querySelector('#tl'); tl.setAttribute('x1', X(i)); tl.setAttribute('x2', X(i)); tl.setAttribute('opacity', '.6');
+  showTip(e, `After ${i + 1} games: ${p.s.ok ? `<b>${fmt(p.s.elo)} Elo</b> (${fmtB(p.s.lo)} to ${fmtB(p.s.hi)})` : 'no estimate yet'}<br>Game ${p.g.num}: ${esc(p.g.white)} – ${esc(p.g.black)} ${p.g.res}, ${esc(p.g.reason)}`);
+  svg.onclick = () => openGame(p.g);
+ };
+ svg.onmouseleave = () => { hideTip(); const tl = svg.querySelector('#tl'); if (tl) tl.setAttribute('opacity', '0'); };
+}
+
+function drawLlr(m, b) {
+ const svg = $('llrc'), [W, H] = svgSize(svg), L = 44, R = 10, T = 10, B = 22;
+ const pts = m.series, n = pts.length;
+ const lo = Math.min(b.lo * 1.15, ...pts.map(p => p.llr)), hi = Math.max(b.hi * 1.15, ...pts.map(p => p.llr));
+ const X = i => L + (n > 1 ? i / (n - 1) : .5) * (W - L - R), Y = v => T + (hi - v) / (hi - lo) * (H - T - B);
+ svg.innerHTML = `<line x1="${L}" x2="${W - R}" y1="${Y(b.hi)}" y2="${Y(b.hi)}" stroke="var(--good)" stroke-width="2"/><text x="${L + 4}" y="${Y(b.hi) - 5}">PASSED ${b.hi.toFixed(2)}</text>`
+  + `<line x1="${L}" x2="${W - R}" y1="${Y(b.lo)}" y2="${Y(b.lo)}" stroke="var(--win)" stroke-width="2"/><text x="${L + 4}" y="${Y(b.lo) + 15}">FAILED ${b.lo.toFixed(2)}</text>`
+  + `<line x1="${L}" x2="${W - R}" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--line)"/><text x="${L - 6}" y="${Y(0) + 4}" text-anchor="end">0</text>`
+  + (n ? `<path d="M${pts.map((p, i) => `${X(i)},${Y(p.llr)}`).join('L')}" fill="none" stroke="var(--ink)" stroke-width="2"/>` : '')
+  + `<text x="${W - R}" y="${H - 4}" text-anchor="end">${n} games</text>`;
+ svg.onmousemove = e => { const r = svg.getBoundingClientRect(), x = (e.clientX - r.left) * W / r.width, i = Math.max(0, Math.min(n - 1, Math.round((x - L) / Math.max(1, W - L - R) * (n - 1)))); if (pts[i]) showTip(e, `After ${i + 1} games: LLR ${pts[i].llr.toFixed(2)}`); };
+ svg.onmouseleave = hideTip;
+}
+
+function drawLengths(m) {
+ const svg = $('lengths'), [W, H] = svgSize(svg), L = 30, R = 8, T = 8, B = 22;
+ const lens = m.games.map(g => Math.ceil(g.moves.length / 2)), max = Math.max(20, ...lens);
+ const step = max > 150 ? 20 : 10, bins = Math.ceil((max + 1) / step), cnt = Array(bins).fill(0);
+ lens.forEach(x => cnt[Math.min(bins - 1, Math.floor(x / step))]++);
+ const top = Math.max(1, ...cnt), bw = (W - L - R) / bins;
+ svg.innerHTML = cnt.map((c, i) => `<rect x="${L + i * bw + 1}" y="${T + (1 - c / top) * (H - T - B)}" width="${Math.max(1, bw - 2)}" height="${c / top * (H - T - B)}" fill="var(--red)" opacity=".8"><title>${i * step}–${i * step + step - 1} moves: ${c} games</title></rect>`).join('')
+  + [0, Math.floor(bins / 2), bins].map(i => `<text x="${L + i * bw}" y="${H - 6}" text-anchor="middle">${i * step}</text>`).join('') + `<text x="${L - 6}" y="${T + 10}" text-anchor="end">${top}</text>`;
+}
+
+// ------------------------------------------------------------------ games list and replay
+function renderGames() {
+ const m = matches.find(x => x.key === selKey); if (!m) return;
+ const fr = $('fRes').value, fc = $('fCol').value, fw = $('fWhy').value;
+ const list = m.games.filter(g => (!fr || g.r === fr) && (!fc || (fc === 'w') === g.chalWhite) && (!fw || g.reason.replace(/ \(.*$/, '') === fw));
+ const idOf = name => name === m.chalName ? m.chalId : name === m.oppName ? m.oppId : name;
+ $('gbody').innerHTML = list.map(g => `<tr data-n="${g.num}" class="${selGame && selGame.num === g.num ? 'sel' : ''}"><td class="n">${g.num}</td><td><span data-v="${esc(idOf(g.white))}">${esc(g.white)}</span></td><td><span data-v="${esc(idOf(g.black))}">${esc(g.black)}</span></td><td class="res ${g.r}">${g.res}</td><td>${esc(g.reason)}</td><td class="n">${Math.ceil(g.moves.length / 2)}</td></tr>`).join('');
+ $('gcount').textContent = `${list.length} of ${m.games.length} games. Click one to replay it.`;
+ if (!selGame || !m.games.includes(selGame)) openGame(list[0] || m.games[0], false);
+}
+
+const GLYPH = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
+const START = 'rnbqkbnrpppppppp' + '.'.repeat(32) + 'PPPPPPPPRNBQKBNR'; // a8..h1
+let ply = 0, flip = false, positions = [];
+function sqIdx(s) { return (8 - +s[1]) * 8 + (s.charCodeAt(0) - 97); } // a8 = 0
+function applyMove(pos, u) {
+ const b = pos.slice(), f = sqIdx(u.slice(0, 2)), t = sqIdx(u.slice(2, 4)), p = b[f];
+ if (!p || p === '.') return b;
+ const lower = p.toLowerCase(), white = p === p.toUpperCase();
+ if (lower === 'k' && Math.abs((f % 8) - (t % 8)) === 2) { // castling: move the rook too
+  const row = Math.floor(f / 8) * 8, kside = t % 8 === 6;
+  b[row + (kside ? 5 : 3)] = b[row + (kside ? 7 : 0)]; b[row + (kside ? 7 : 0)] = '.';
+ }
+ if (lower === 'p' && (f % 8) !== (t % 8) && b[t] === '.') b[t + (white ? 8 : -8)] = '.'; // en passant
+ b[t] = u.length > 4 ? (white ? u[4].toUpperCase() : u[4].toLowerCase()) : p;
+ b[f] = '.';
+ return b;
+}
+function openGame(g, scroll = true) {
+ if (!g) return;
+ selGame = g; positions = [START.split('')];
+ g.moves.forEach(u => positions.push(applyMove(positions[positions.length - 1], u)));
+ ply = positions.length - 1;
+ const m = matches.find(x => x.key === selKey);
+ flip = !g.chalWhite; // challenger at the bottom
+ $('moves').innerHTML = g.moves.map((u, i) => `${i % 2 === 0 ? `<b>${i / 2 + 1}.</b>` : ''}<span data-p="${i + 1}">${esc(u)}</span>`).join(' ');
+ document.querySelectorAll('#gbody tr').forEach(tr => tr.classList.toggle('sel', +tr.dataset.n === g.num));
+ drawBoard();
+ if (scroll) $('gamesSec').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+}
+function drawBoard() {
+ const g = selGame; if (!g) return;
+ const pos = positions[ply], last = ply > 0 ? g.moves[ply - 1] : null;
+ const hl = last ? [sqIdx(last.slice(0, 2)), sqIdx(last.slice(2, 4))] : [];
+ let html = '';
+ for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+  const i = flip ? (7 - r) * 8 + (7 - c) : r * 8 + c, p = pos[i], row = Math.floor(i / 8), col = i % 8;
+  const cls = ((row + col) % 2 ? 'd' : 'l') + (hl.includes(i) ? ' h' : '');
+  html += `<div class="${cls}">${p !== '.' ? `<span class="${p === p.toUpperCase() ? 'w' : 'b'}">${GLYPH[p.toLowerCase()]}</span>` : ''}</div>`;
+ }
+ $('board').innerHTML = html;
+ const top = flip ? [g.white, 'white'] : [g.black, 'black'], bot = flip ? [g.black, 'black'] : [g.white, 'white'];
+ const mm = matches.find(x => x.key === selKey) || {}, idOf = name => name === mm.chalName ? mm.chalId : name === mm.oppName ? mm.oppId : name;
+ const who = (name, col) => { const lab = vtext(idOf(name)); return `<span><span data-v="${esc(idOf(name))}">${esc(name)}</span>${lab ? ` <span class="lab">· ${esc(lab)}</span>` : ''} <small class="col">(${col})</small></span>`; };
+ $('topName').innerHTML = `${who(top[0], top[1])}<small>game ${g.num} · ${esc(g.res)}</small>`;
+ $('botName').innerHTML = `${who(bot[0], bot[1])}<small>move ${Math.ceil(ply / 2)} of ${Math.ceil(g.moves.length / 2)}${ply === g.moves.length ? ' · ' + esc(g.reason) : ''}</small>`;
+ document.querySelectorAll('#moves span').forEach(s => s.classList.toggle('cur', +s.dataset.p === ply));
+ const cur = document.querySelector('#moves span.cur'); if (cur) cur.scrollIntoView({ block: 'nearest' });
+}
+const go = p => { if (!selGame) return; ply = Math.max(0, Math.min(positions.length - 1, p)); drawBoard(); };
+$('bStart').onclick = () => go(0); $('bPrev').onclick = () => go(ply - 1); $('bNext').onclick = () => go(ply + 1); $('bEnd').onclick = () => go(1e9);
+$('bFlip').onclick = () => { flip = !flip; drawBoard(); };
+$('moves').onclick = e => { const p = e.target.dataset && e.target.dataset.p; if (p) go(+p); };
+addEventListener('keydown', e => {
+ if (!selGame || /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
+ if (e.key === 'ArrowLeft') { go(ply - 1); e.preventDefault(); } else if (e.key === 'ArrowRight') { go(ply + 1); e.preventDefault(); }
+ else if (e.key === 'Home') go(0); else if (e.key === 'End') go(1e9);
+});
+$('gbody').onclick = e => { const tr = e.target.closest('tr'); if (!tr) return; const m = matches.find(x => x.key === selKey); const g = m && m.games.find(x => x.num === +tr.dataset.n); if (g) openGame(g, false); };
+['fRes', 'fCol', 'fWhy'].forEach(id => $(id).onchange = renderGames);
+
+// ------------------------------------------------------------------ events
+document.addEventListener('mouseover', e => { const el = e.target.closest && e.target.closest('[data-v]'); if (el) showTip(e, vtip(el.dataset.v)); });
+document.addEventListener('mousemove', e => { const el = e.target.closest && e.target.closest('[data-v]'); if (el) showTip(e, vtip(el.dataset.v)); });
+document.addEventListener('mouseout', e => { if (e.target.closest && e.target.closest('[data-v]')) hideTip(); });
+$('matches').onclick = e => { const r = e.target.closest('.mrow'); if (!r) return; selKey = r.dataset.k; selGame = null; render(); $('detSec').scrollIntoView({ block: 'start' }); };
+$('matches').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { const r = e.target.closest('.mrow'); if (r) { e.preventDefault(); r.click(); } } };
+['e0', 'e1', 'al', 'be'].forEach(id => $(id).oninput = render);
+async function addFiles(list) {
+ let added = 0, bench = null;
+ for (const f of list) {
+  if (!/\.(txt|csv)$/i.test(f.name)) continue;
+  // folder inside comparetest/results: "results/bench-a/x.txt" or "bench-a/x.txt" -> "bench-a"
+  const parts = (f.webkitRelativePath || f.name).split('/'); parts.pop();
+  if (parts[0] === 'results') parts.shift();
+  const folder = parts.join('/');
+  files[folder ? folder + '/' + f.name : f.name] = await f.text(); added++;
+  if (bench === null) bench = folder;
+ }
+ if (added) { save(); curBench = bench; try { localStorage.setItem(STORE + '-bench', curBench); } catch (e) {} selKey = null; selGame = null; rebuild(); }
+}
+$('dir').onchange = e => { const list = [...e.target.files]; e.target.value = ''; addFiles(list); };
+$('bench').onchange = e => { curBench = e.target.value; try { localStorage.setItem(STORE + '-bench', curBench); } catch (er) {} selKey = null; selGame = null; rebuild(); };
+$('file').onchange = e => { const list = [...e.target.files]; e.target.value = ''; addFiles(list); }; // copy first: clearing the input empties its file list
+$('clear').onclick = () => { files = {}; save(); selKey = null; selGame = null; rebuild(); };
+let dragDepth = 0;
+addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; $('drop').classList.add('on'); });
+addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; $('drop').classList.remove('on'); } });
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => { e.preventDefault(); dragDepth = 0; $('drop').classList.remove('on'); addFiles([...e.dataTransfer.files]); });
+const ro = new ResizeObserver(() => { if (selKey) renderDetail(); });
+ro.observe($('trend'));
+rebuild();
+}
+</script>
+</body>
+</html>

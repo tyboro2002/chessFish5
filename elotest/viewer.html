@@ -2131,6 +2131,25 @@ function buildBlocks() {
     if (!b || g.cfg !== b.cfg || g.sf < b.games[b.games.length - 1].sf || gap) { b = { cfg: g.cfg, games: [] }; blocks.push(b); }
     b.games.push(g); g.block = b;
   });
+  // A test that was stopped and started again (RESUME in settings.hpp) continues where it stopped:
+  // it only plays what a configuration is missing, starting at the level it was interrupted in.
+  // Those games belong to the earlier block of the same configuration and version, not to a new
+  // run. A genuinely new run starts again at a level that block already finished, so it stays separate.
+  const merged = [];
+  for (const b of blocks) {
+    const first = b.games[0];
+    let a = null;
+    for (let j = merged.length - 1; j >= 0; j--) if (merged[j].cfg === b.cfg && merged[j].games[0].tag === first.tag) { a = merged[j]; break; }
+    if (a) {
+      const lastSf = a.games[a.games.length - 1].sf, have = new Set(a.games.map(g => g.sf));
+      if (first.sf >= lastSf && b.games.every(g => !have.has(g.sf) || g.sf === lastSf)) {
+        for (const g of b.games) { a.games.push(g); g.block = a; }
+        continue;
+      }
+    }
+    merged.push(b);
+  }
+  blocks = merged;
   const same = {};
   blocks.forEach((b, i) => {
     b.idx = i; b.start = b.games[0].t; b.end = b.games[b.games.length - 1].t;

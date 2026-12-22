@@ -8,3 +8,7 @@ run_docker.sh
 .vs
 out/
 elotest/results
+versions/
+comparetest/results
+
+docs/pdf/

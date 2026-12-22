@@ -1,0 +1,70 @@
+/* ChessFish5 documentation style. Shared by every guide in this folder.
+   Edit the guides (*.html) in any text editor; run  bash docs/build_pdfs.sh  to make the PDFs. */
+
+@font-face { font-family: "Inter"; src: url("fonts/Inter-Regular.otf"); font-weight: 400; font-style: normal; }
+@font-face { font-family: "Inter"; src: url("fonts/Inter-Italic.otf"); font-weight: 400; font-style: italic; }
+@font-face { font-family: "Inter"; src: url("fonts/Inter-SemiBold.otf"); font-weight: 600; font-style: normal; }
+@font-face { font-family: "Inter"; src: url("fonts/Inter-Bold.otf"); font-weight: 700; font-style: normal; }
+@font-face { font-family: "Inter Display"; src: url("fonts/InterDisplay-SemiBold.otf"); font-weight: 600; }
+@font-face { font-family: "Inter Display"; src: url("fonts/InterDisplay-Bold.otf"); font-weight: 700; }
+@font-face { font-family: "DejaVu Sans Mono"; src: url("fonts/DejaVuSansMono.ttf"); }
+
+/* Page size, margins and the footer (title left, page number right).
+   Each guide sets its own footer title in the <style> block at its top. */
+@page {
+  size: A4; margin: 16mm 17mm 18mm 17mm;
+  @bottom-left  { content: ""; font-family: "Inter", sans-serif; font-size: 7.5pt; color: #8a9099; }
+  @bottom-right { content: counter(page) " / " counter(pages); font-family: "Inter", sans-serif; font-size: 7.5pt; color: #8a9099; }
+}
+* { box-sizing: border-box; }
+html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { font-family: "Inter", "DejaVu Sans", sans-serif; font-size: 10.2pt; line-height: 1.5; color: #1b1d21; margin: 0; }
+h1, h2, h3 { font-family: "Inter Display", "Inter", sans-serif; line-height: 1.2; color: #0d0e10; }
+h2 { font-size: 17pt; margin: 0 0 8pt; padding-top: 2pt; border-top: 3pt solid #e3261c; padding-top: 8pt; break-after: avoid; }
+h3 { font-size: 12.5pt; margin: 16pt 0 5pt; break-after: avoid; }
+p { margin: 0 0 7pt; }
+ul, ol { margin: 0 0 8pt; padding-left: 16pt; }
+li { margin-bottom: 3pt; }
+code, .mono { font-family: "DejaVu Sans Mono", monospace; font-size: 8.8pt; background: #f1f2f4; padding: 0.5pt 3pt; border-radius: 3pt; }
+pre { font-family: "DejaVu Sans Mono", monospace; font-size: 8.2pt; line-height: 1.45; background: #f1f2f4; border-left: 3pt solid #c9ccd2; padding: 7pt 9pt; margin: 4pt 0 10pt; white-space: pre-wrap; word-break: break-all; break-inside: avoid; }
+pre code { background: none; padding: 0; font-size: inherit; }
+table { width: 100%; border-collapse: collapse; margin: 4pt 0 10pt; font-size: 9.2pt; }
+th { text-align: left; font-weight: 600; background: #16181c; color: #fff; padding: 4pt 6pt; }
+td { padding: 4pt 6pt; border-bottom: 0.6pt solid #d6d8dc; vertical-align: top; }
+tr { break-inside: avoid; }
+td:first-child { white-space: nowrap; }
+td code { font-size: 8.3pt; }
+.cover { break-after: page; }
+.section { margin-top: 14pt; }
+.pb { break-before: page; margin-top: 0; }
+.keep { break-inside: avoid; }
+figure { margin: 6pt 0 12pt; break-inside: avoid; }
+figure img { width: 100%; border: 0.6pt solid #c9ccd2; border-radius: 4pt; display: block; }
+figure img.half { width: 62%; }
+figure img.narrow { width: 45%; }
+figcaption { font-size: 8.8pt; color: #5b6069; margin-top: 4pt; }
+.note { background: #fdecea; border-left: 3pt solid #e3261c; padding: 6pt 9pt; margin: 6pt 0 10pt; break-inside: avoid; }
+.tip { background: #eef1f5; border-left: 3pt solid #6b7380; padding: 6pt 9pt; margin: 6pt 0 10pt; break-inside: avoid; }
+.note p:last-child, .tip p:last-child { margin: 0; }
+.steps { counter-reset: s; list-style: none; padding-left: 0; }
+.steps > li { counter-increment: s; position: relative; padding-left: 22pt; margin-bottom: 6pt; }
+.steps > li::before { content: counter(s); position: absolute; left: 0; top: 0; width: 15pt; height: 15pt; border-radius: 50%; background: #e3261c; color: #fff; font-size: 8.5pt; font-weight: 700; text-align: center; line-height: 15pt; }
+.cols { display: flex; gap: 12pt; break-inside: avoid; }
+.cols > * { flex: 1; }
+.callout-row { display: flex; gap: 8pt; margin: 8pt 0 12pt; }
+.callout-row div { flex: 1; background: #16181c; color: #fff; border-radius: 5pt; padding: 8pt 10pt; }
+.callout-row b { display: block; font-size: 15pt; color: #ff5a4f; font-family: "Inter Display", sans-serif; }
+.callout-row span { font-size: 8.8pt; color: #c9ccd2; }
+
+/* cover */
+.cover { height: 255mm; display: flex; flex-direction: column; }
+.cover .band { background: #0d0e10; color: #fff; border-top: 5pt solid #e3261c; padding: 26pt 24pt 24pt; border-radius: 0 0 6pt 6pt; }
+.cover .kicker { font-size: 10pt; letter-spacing: 0.12em; text-transform: uppercase; color: #ff5a4f; font-weight: 600; }
+.cover h1 { color: #fff; font-size: 34pt; margin: 6pt 0 8pt; }
+.cover .sub { font-size: 12.5pt; color: #d5d7db; max-width: 135mm; }
+.cover .shot { margin-top: 16pt; }
+.cover .shot img { width: 100%; border-radius: 5pt; border: 0.6pt solid #c9ccd2; }
+.cover .toc { margin-top: auto; columns: 2; column-gap: 18pt; font-size: 10pt; }
+.cover .toc div { break-inside: avoid; padding: 3pt 0; border-bottom: 0.6pt solid #e1e3e6; }
+.cover .toc b { color: #e3261c; display: inline-block; width: 16pt; }
+.cover .meta { font-size: 8.8pt; color: #6b7380; margin-top: 10pt; }

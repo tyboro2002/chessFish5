@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>ChessFish5 Elo test guide</title>
+<link rel="stylesheet" href="guide.css">
+<style>@page { @bottom-left { content: "ChessFish5 Elo test guide"; } }  /* footer title */</style>
+</head><body>
+
+<div class="cover">
+  <div class="band">
+    <div class="kicker">ChessFish5 · Testing tools</div>
+    <h1>Elo test guide</h1>
+    <div class="sub">How strong is the engine? The Elo test plays ChessFish5 against Stockfish at set strengths and turns the results into an Elo rating. This guide covers the <b>ChessFishEloTest</b> program and the <b>elotest/viewer.html</b> results page.</div>
+  </div>
+  <div class="shot"><img src="img/elo_header.png"></div>
+  <div class="toc">
+    <div><b>1</b> What the Elo test does</div>
+    <div><b>2</b> How a test runs</div>
+    <div><b>3</b> Running it</div>
+    <div><b>4</b> Settings reference</div>
+    <div><b>5</b> Common jobs</div>
+    <div><b>6</b> Output files</div>
+    <div><b>7</b> How the Elo is worked out</div>
+    <div><b>8</b> The viewer, part by part</div>
+    <div><b>9</b> Tips and troubleshooting</div>
+  </div>
+  <div class="meta">Files: elotest/EloTest.cpp · elotest/settings.hpp · elotest/UciProcess.h · elotest/viewer.html · results in elotest/results/. Written December 2026 for the code at that time.</div>
+</div>
+
+<div class="section">
+<h2>1 · What the Elo test does</h2>
+<p>The Elo test measures the engine's <b>absolute strength</b>. It plays a set of <i>configurations</i> of ChessFish5 (for example "0.3 s per move with transposition table") against Stockfish, with Stockfish deliberately weakened to fixed Elo levels (1600, 1900, 2200, 2500, 2800 by default). The win, draw and loss counts at each level give an estimated Elo for each configuration, with a 95% range.</p>
+<p>Use it when you want a number to track over time ("v7 is about 2400 at 0.1 s per move"), to see how strength grows with thinking time or depth, or to find the best value of one engine parameter (a <i>parameter sweep</i>).</p>
+<div class="tip"><p><b>Elo test or compare test?</b> The Elo test rates one version of your engine against an outside yardstick (Stockfish). The <b>compare test</b> (separate guide) plays your own versions against each other. It is better for small differences between two versions, because it measures the difference directly.</p></div>
+
+<h3>The two parts</h3>
+<table>
+<tr><th>Part</th><th>What it is</th></tr>
+<tr><td><b>ChessFishEloTest</b></td><td>A console program (CMake target) that plays the games and writes them to <code>elotest/results/</code>. Your engine is compiled into it; Stockfish runs as a separate program and is driven through UCI.</td></tr>
+<tr><td><b>elotest/viewer.html</b></td><td>A web page that opens straight from disk in your browser. You add the result files and it shows ratings, comparisons between versions, charts and every game on a board. Nothing is uploaded; everything stays in your browser.</td></tr>
+</table>
+
+<h2 style="margin-top:18pt">2 · How a test runs</h2>
+<ol class="steps">
+<li><b>Stockfish is started once</b> with <code>Threads 1</code>, <code>Hash 16</code> and <code>UCI_LimitStrength true</code>. Before each level the program sets <code>UCI_Elo</code> to that level.</li>
+<li><b>For every configuration in <code>SUITE</code></b> (and, in a sweep, for every parameter value) it plays <code>GAMES_PER_LEVEL</code> games against each level in <code>STOCKFISH_ELOS</code>. With the defaults that is 5 × 20 = 100 games per configuration.</li>
+<li><b>Each game starts from an opening</b> in <code>OPENINGS</code>. Each opening is played twice, once with ChessFish5 as white and once as black, so neither side gets an easier set of openings. After the opening your engine plays with its own settings (depth, time, TT, book); Stockfish always gets <code>STOCKFISH_MOVETIME_MS</code> (200 ms) per move, so depth and timed configurations meet the same opponent.</li>
+<li><b>The game ends</b> on checkmate, stalemate, threefold repetition, the 50-move rule or insufficient material. A game that reaches <code>MAX_PLIES</code> half-moves counts as a draw.</li>
+<li><b>Every finished game is written</b> to the configuration's games file straight away. Stopping the program loses at most the game being played.</li>
+<li><b>After each configuration</b> the program prints <code>=&gt; Estimated Elo: … (95% range … to …)</code> and adds a line to that configuration's results file.</li>
+</ol>
+<div class="note"><p><b>What the numbers mean.</b> Stockfish's <code>UCI_Elo</code> scale is calibrated at longer games (roughly 60 s + 0.6 s per move, CCRL-like). Here Stockfish gets 200 ms per move, so the ratings are a consistent <b>yardstick for comparing your own versions and settings</b>, not an official rating.</p></div>
+</div>
+
+<div class="section">
+<h2>3 · Running it</h2>
+<h3>One-time setup (in WSL)</h3>
+<p>The test runs under WSL (Linux). Open a WSL terminal once and install Stockfish and the build tools:</p>
+<pre>sudo apt update
+sudo apt install stockfish cmake g++ git</pre>
+<p>Stockfish then lives at <code>/usr/games/stockfish</code>, which is what <code>STOCKFISH_PATH</code> already says. Check it with <code>/usr/games/stockfish</code> (type <code>quit</code> to leave).</p>
+
+<h3>Start a test in Visual Studio</h3>
+<ol class="steps">
+<li>Open <code>elotest/settings.hpp</code> and set what you want to test (section 4). At minimum set <b><code>ENGINE_VERSION</code></b> to a name for the code as it is now, e.g. <code>"v8 king safety"</code>.</li>
+<li>Pick the <b>WSL-GCC-Release</b> configuration in the toolbar. Debug builds play far weaker, which makes timed results meaningless.</li>
+<li>Choose <b>ChessFishEloTest</b> as the startup item (the dropdown next to the green ▶ button).</li>
+<li>Press ▶. The console shows the results folder, then one line per game (with <code>VERBOSE = true</code>), then the estimate after each configuration.</li>
+<li>If Visual Studio can't find the target after you pull new CMake changes, use <b>Project › Delete Cache and Reconfigure</b> and try again.</li>
+</ol>
+
+<h3>Stopping and continuing</h3>
+<p>You can stop at any time: close the console or press <b>Ctrl+C</b>. With <code>RESUME = true</code> (the default), starting the program again reads each configuration's games file, skips what is already played and continues where it stopped, in the same file. Your laptop can do a long suite over several sessions.</p>
+<div class="note"><p><b>Changed the engine? Change <code>ENGINE_VERSION</code> too.</b> Results are stored per <code>ENGINE_VERSION</code>. If you change the engine and keep the old name, the new games are added to the old version's results and mix two different engines.</p></div>
+
+<h3>How long it takes</h3>
+<p>A game at 0.1 s per move takes about 5–10 seconds, at 1 s about 1–2 minutes. With 100 games per configuration, the four default timed configurations take a few hours in total. The fixed-depth suite is faster for low depths. Timed configurations get weaker when the PC is busy, so run them with the laptop plugged in and little else going on. Fixed-depth configurations play the same games whatever the PC is doing.</p>
+</div>
+
+<div class="section">
+<h2>4 · Settings reference</h2>
+<p>All settings are in <code>elotest/settings.hpp</code>. Edit, rebuild (▶ does that) and run.</p>
+<table>
+<tr><th style="width:34%">Setting</th><th>What it does</th></tr>
+<tr><td><code>STOCKFISH_PATH</code></td><td>Full path to Stockfish. WSL: <code>/usr/games/stockfish</code>.</td></tr>
+<tr><td><code>STOCKFISH_ELOS</code></td><td>The Stockfish strengths to play against, e.g. <code>{1600, 1900, 2200, 2500, 2800}</code>. Choose levels around your engine's strength: a level it wins or loses every game against adds almost no information.</td></tr>
+<tr><td><code>STOCKFISH_MOVETIME_MS</code></td><td>Stockfish's time per move (200). Kept fixed so every configuration meets the same opponent.</td></tr>
+<tr><td><code>GAMES_PER_LEVEL</code></td><td>Games per level per configuration (20). Use an even number so each opening is played with both colours.</td></tr>
+<tr><td><code>MAX_PLIES</code></td><td>Half-moves after which a game is scored as a draw (400).</td></tr>
+<tr><td><code>VERBOSE</code></td><td><code>true</code>: print every game. <code>false</code>: only the totals.</td></tr>
+<tr><td><code>RESULTS_CSV</code>, <code>GAMES_LOG</code></td><td>The end of the output file names (<code>results.csv</code>, <code>games.txt</code>). <code>""</code> = don't write that file.</td></tr>
+<tr><td><code>RESULTS_DIR</code></td><td>Set by CMake to <code>elotest/results</code> of the project, so results land there wherever the program starts.</td></tr>
+<tr><td><code>RESUME</code></td><td><code>true</code>: continue an interrupted test (section 3).</td></tr>
+<tr><td><code>ENGINE_VERSION</code></td><td>Name of the engine version under test, e.g. <code>"v7 speed"</code>. Written with every game, and also gives the results folder its name (<code>v7-speed</code>).</td></tr>
+<tr><td><code>PARAM_NAME</code></td><td>Name of a parameter to sweep, e.g. <code>"Isolated pawn"</code>. <code>""</code> = no sweep.</td></tr>
+<tr><td><code>PARAM_VALUES</code></td><td>The values to try in a sweep, e.g. <code>{0, 10, 20, 40}</code>.</td></tr>
+<tr><td><code>ApplyParameter(value)</code></td><td>The function that puts a sweep value into your engine before each game (section 5).</td></tr>
+<tr><td><code>SUITE_DEPTH</code></td><td>Configurations with fixed depth 1–6 (Minimax, TT on). Same games whatever the PC is doing; good while you work on the laptop.</td></tr>
+<tr><td><code>SUITE_TIMED</code></td><td>Configurations with iterative deepening at 0.1, 0.3, 0.5 and 1 s per move (TT on). Closer to real play; run when the laptop is free.</td></tr>
+<tr><td><code>SUITE</code></td><td>Which suite runs: <code>SUITE_TIMED</code> or <code>SUITE_DEPTH</code>, or your own list.</td></tr>
+<tr><td><code>OPENINGS</code></td><td>Start lines in UCI notation. Each is played with both colours.</td></tr>
+</table>
+
+<h3>One configuration</h3>
+<p>Each entry in a suite is an <code>EngineSettings</code>:</p>
+<pre>//  name             type                          depth   ms    TT     book
+{ "Timed 0.3s TT", EngineType::MinimaxIterative,  64,   300,  true,  false },
+{ "Depth 4 TT",    EngineType::Minimax,            4,     0,  true,  false },</pre>
+<table>
+<tr><th style="width:22%">Field</th><th>Meaning</th></tr>
+<tr><td><code>name</code></td><td>Label in the output and the viewer. Configurations of different versions are matched by this name, so keep names the same between versions.</td></tr>
+<tr><td><code>type</code></td><td><code>MinimaxIterative</code> (time per move), <code>Minimax</code> (fixed depth), <code>MonteCarlo</code> or <code>Random</code>.</td></tr>
+<tr><td><code>maxDepth</code></td><td>Minimax: the fixed depth. MinimaxIterative: the maximum depth (64 = no limit in practice).</td></tr>
+<tr><td><code>moveTimeMs</code></td><td>Time per move for MinimaxIterative.</td></tr>
+<tr><td><code>useTT</code>, <code>useBook</code></td><td>Transposition table and your opening book on or off. The book is only used after the test opening.</td></tr>
+<tr><td><code>mcIterations</code></td><td>MonteCarlo only: playouts per move (200).</td></tr>
+</table>
+</div>
+
+<div class="section">
+<h2>5 · Common jobs</h2>
+<h3>Rate a new version</h3>
+<ol class="steps">
+<li>Set <code>ENGINE_VERSION</code> to a new name, e.g. <code>"v8 king safety"</code>, and keep <code>SUITE</code> the same as for earlier versions.</li>
+<li>Run the test. The games go to a new folder, <code>elotest/results/v8-king-safety/</code>.</li>
+<li>Add that folder's files to the viewer next to the earlier versions. The Ranking and "Every version against every other" sections show whether the new version is stronger, and whether the difference is clear or could be chance.</li>
+</ol>
+<div class="tip"><p>Earlier versions keep their results. To compare with v6 you don't play v6 again: load its folder from <code>elotest/results</code>. That only works if both used the same configuration names and Stockfish settings.</p></div>
+
+<h3>Find the best value of a parameter (sweep)</h3>
+<ol class="steps">
+<li>Make the constant tunable. In the engine, turn it into a variable, e.g. in <code>engines/Utils.h</code>:<br><code>static int g_isolatedPawnPenalty = 10;</code> and use it in place of the 10.</li>
+<li>In <code>settings.hpp</code> set <code>PARAM_NAME = "Isolated pawn"</code>, <code>PARAM_VALUES = {0, 10, 20, 40}</code> and<br><code>inline void ApplyParameter(int v) { g_isolatedPawnPenalty = v; }</code></li>
+<li>Run. The whole suite is played once per value. Results are labelled <code>"Isolated pawn 0"</code>, <code>"Isolated pawn 10"</code>, … and the viewer shows each value as a version, with a "Best value" table and an "Elo against parameter value" chart (section 8).</li>
+<li>Afterwards set <code>PARAM_NAME</code> back to <code>""</code>, and put the best value into the engine.</li>
+</ol>
+<p>A sweep costs one full suite per value. Shorten the suite (fewer or faster configurations) to keep it practical.</p>
+
+<h2 style="margin-top:18pt">6 · Output files</h2>
+<p>Each test gets a folder in <code>elotest/results/</code>, named after <code>ENGINE_VERSION</code> and/or <code>PARAM_NAME</code> with spaces replaced by dashes (<code>"v7 speed"</code> → <code>v7-speed</code>). Each configuration (and sweep value) writes two files, named after the configuration:</p>
+<pre>elotest/results/v7-speed/Timed-0-1s-TT_games.txt
+elotest/results/v7-speed/Timed-0-1s-TT_results.csv
+elotest/results/Isolated-pawn/Depth-3-TT_20_games.txt     (sweep value 20)</pre>
+
+<h3>…_games.txt: every game</h3>
+<p>One header line and one line of moves in UCI notation per game. This is the file the viewer needs.</p>
+<pre>[2026-12-21 21:15:22] Timed 0.1s TT vs Stockfish 1600 | ChessFish5 - Stockfish | 1-0 (checkmate) | version: v7 speed
+e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 b5c6 f7f5 c6d5 f5e4 f3e5 d8e7 …</pre>
+<p>The header gives the time, configuration, Stockfish level, who had white (white – black), the result, how it ended, and the version label.</p>
+
+<h3>…_results.csv: the summary</h3>
+<p>One line each time a configuration finishes (a resumed configuration adds a newer line). Columns:</p>
+<pre>time, name, engine, max_depth, move_ms, tt, book, stockfish_levels, games, wins, draws,
+losses, elo, elo_low95, elo_high95, avg_depth, version</pre>
+<p>Optional for the viewer, which takes the settings and the <b>average search depth</b> from it. Easy to open in Excel.</p>
+</div>
+
+<div class="section">
+<h2>7 · How the Elo is worked out</h2>
+<p><b>Per level.</b> Against Stockfish at level <i>L</i> the engine scores <i>s</i> (win = 1, draw = ½, loss = 0, averaged). A score of <i>s</i> against a player of rating <i>L</i> corresponds to a performance of</p>
+<pre>performance = L − 400 · log10(1/s − 1)          (s = 75% against 2200 → about 2391)</pre>
+<p><b>All levels together.</b> The program doesn't average these performances. It looks for the one rating that best explains all results at all levels together (a maximum-likelihood fit with the usual Elo formula for the expected score). Levels where the engine wins or loses everything still count, because they push the rating up or down.</p>
+<p><b>The 95% range</b> comes from how sharply the fit is determined: more games and levels close to the engine's strength give a narrower range. With 100 games per configuration expect about <b>±100 Elo</b>. In the viewer, averaging several configurations narrows it further (around ±75 for four configurations).</p>
+<div class="keep">
+<h3>How many games do you need?</h3>
+<p>The range shrinks with the square root of the number of games: <b>four times as many games halves the range</b>. As a rough guide per configuration:</p>
+<table style="width:70%">
+<tr><th>Games per configuration</th><th>95% range, roughly</th></tr>
+<tr><td>50 (10 per level)</td><td>± 140 Elo</td></tr>
+<tr><td>100 (20 per level)</td><td>± 100 Elo</td></tr>
+<tr><td>400 (80 per level)</td><td>± 50 Elo</td></tr>
+</table>
+<p>To see a gain of 30–50 Elo reliably, the compare test is far cheaper: comparing two versions directly removes the uncertainty of both Stockfish measurements.</p>
+</div>
+<div class="tip"><p><b>"Clear" or "could be chance".</b> When the viewer compares two versions, a difference is shown <b>bold</b> (clear) when it is larger than the combined uncertainty of both measurements, and grey when it could be chance. Grey doesn't mean "no difference"; it means "not proven yet".</p></div>
+</div>
+
+<div class="section pb">
+<h2>8 · The viewer, part by part</h2>
+<p>Open <code>elotest/viewer.html</code> in your browser (double-click it in File Explorer). It works offline, and remembers what you loaded in this browser.</p>
+
+<h3>Loading results</h3>
+<p>Click <b>Add version…</b> and select all files of one test folder at once (Ctrl+A in the file dialog), or drag them onto the page. Add the <code>_games.txt</code> files and, if you like, the <code>_results.csv</code> files (for settings and search depth).</p>
+<ul>
+<li>Games with the same version label (<code>ENGINE_VERSION</code> or sweep value) become one version. Files without a label that you add together become one version.</li>
+<li>Adding the same files again, e.g. after more games were played, updates the version without duplicating games.</li>
+<li>A test that was stopped and resumed is shown as one run.</li>
+<li><b>Remove all</b> clears everything (click twice to confirm).</li>
+</ul>
+
+<h3>Header</h3>
+<p>The top shows the best configuration's Elo, the number of configurations and games, and the wins / draws / losses of the version you are viewing (see the cover).</p>
+
+<h3>Versions</h3>
+<figure><img src="img/elo_ver0.png"><figcaption>One row per loaded version: games, configurations, when it was played, and its label.</figcaption></figure>
+<ul>
+<li><b>View</b> makes that version the one shown in the lower sections (Elo by configuration, charts, games).</li>
+<li><b>↑ / ↓</b> change the order; <b>✕</b> removes a version. Click the name to rename it (only in the viewer; the files don't change).</li>
+<li><b>Compare against</b> picks the baseline: every comparison below is "how much stronger than this version".</li>
+</ul>
+</div>
+
+<div class="section">
+<h3 style="margin-top:0">Ranking</h3>
+<figure><img src="img/elo_ver1.png"><figcaption>Elo change against the baseline, averaged over the configurations each version shares with it, with the 95% range as a bar.</figcaption></figure>
+<p><b>Measure on</b> limits the ranking to one configuration, or uses all of them. The best version is marked <b>best</b>; versions within measuring noise of it are marked <b>≈ best</b>: play more games to separate them.</p>
+
+<div class="cols">
+<figure><img src="img/elo_ver3.png"><figcaption><b>Every version against every other.</b> Each cell: how much stronger the row's version is than the column's. Bold = clear, grey = could be chance. Hover a cell for details.</figcaption></figure>
+<figure><img src="img/elo_sweep4.png"><figcaption><b>Elo against parameter value.</b> Appears when version names end in a number (a sweep). A curve through the points estimates where strength peaks.</figcaption></figure>
+</div>
+
+<h3>Elo per configuration, by version</h3>
+<figure><img src="img/elo_ver5.png"><figcaption>One row per configuration, one dot per version with its 95% range. Right: the change against the baseline. Click a dot to open that version's results for that configuration.</figcaption></figure>
+<p>This shows <i>where</i> a version gains: some changes help mostly at short times, others only with more depth.</p>
+</div>
+
+<div class="section">
+<h3 style="margin-top:0">Best value per configuration (sweeps)</h3>
+<figure><img src="img/elo_sweep2.png"><figcaption>From a sweep of the isolated-pawn penalty. One column per value; ★ = highest Elo in the row. "Best value (fit)" fits a curve through the row and estimates where it peaks.</figcaption></figure>
+<p>The top row combines all configurations and is far more precise than any single row. In this example, 20 looks best overall (+37 ± 59 against 0), but 0, 10 and 20 are all within noise of each other; 40 is clearly too high. Treat the fitted value as a hint: with these error bars the true best could be a step either way.</p>
+
+<h3>Elo by configuration</h3>
+<figure><img src="img/elo_cfg0.png"><figcaption>The viewed version's configurations: settings, average search depth and when it was played; the dot is the estimated Elo, the bar the 95% range, dashed lines the Stockfish levels played.</figcaption></figure>
+<p>Use <b>Version</b> and <b>Sort</b> to change what is listed. Click a configuration to open its charts and games, or a dashed line for its games against that level.</p>
+</div>
+
+<div class="section">
+<h3 style="margin-top:0">The selected configuration</h3>
+<div class="cols">
+<figure><img src="img/elo_det0.png"><figcaption><b>Elo estimate as games came in.</b> Shaded: 95% range. It narrows as games are added; the ticks at the bottom are the results (red win, grey draw, dark loss).</figcaption></figure>
+<figure><img src="img/elo_det1.png"><figcaption><b>Score against each Stockfish level</b>, with the performance at that level. All levels together give the estimate.</figcaption></figure>
+</div>
+<div class="cols">
+<figure><img src="img/elo_det2.png"><figcaption><b>How games ended</b>, split by result. Many repetition draws in games your engine was winning can point to a search or evaluation problem.</figcaption></figure>
+<figure><img src="img/elo_det3.png"><figcaption><b>Game length</b>, and the score with white and with black.</figcaption></figure>
+</div>
+</div>
+
+<div class="section">
+<h3 style="margin-top:0">Games</h3>
+<figure><img src="img/elo_games_all.png"><figcaption>Every game of the viewed version, with a board to replay it.</figcaption></figure>
+<ul>
+<li><b>Filters</b> at the top: configuration, Stockfish level, result and colour.</li>
+<li><b>Click a game</b> to show it on the board. Step with the buttons or the arrow keys; <b>Play</b> replays it, <b>Flip</b> turns the board.</li>
+<li>The red outline marks the king in check; the shaded squares mark the last move.</li>
+<li><b>Material balance</b> chart: material from your engine's side (pawn = 1) over the game. Click it to jump to that move. A sudden drop shows the blunder at a glance.</li>
+<li><b>Copy PGN</b> copies the game for any chess program; <b>Analyse on Lichess</b> opens it there for computer analysis.</li>
+</ul>
+</div>
+
+<div class="section">
+<h2>9 · Tips and troubleshooting</h2>
+<table>
+<tr><th style="width:36%">Problem</th><th>What to do</th></tr>
+<tr><td>"Stockfish not found" or no games start</td><td>Install it in WSL (<code>sudo apt install stockfish</code>) and check <code>STOCKFISH_PATH</code>.</td></tr>
+<tr><td>Target not in the startup list</td><td>Project › Delete Cache and Reconfigure, then pick <b>ChessFishEloTest</b>.</td></tr>
+<tr><td>Results look much too weak</td><td>Check you built <b>WSL-GCC-Release</b>, not Debug, and that nothing heavy ran at the same time (timed configurations).</td></tr>
+<tr><td>Two engine versions mixed in one result</td><td>The engine changed but <code>ENGINE_VERSION</code> didn't. Give the new code a new name; to clean up, delete that test's folder and play it again.</td></tr>
+<tr><td>Want to start a test over</td><td>Give it a new <code>ENGINE_VERSION</code> (new folder), or delete its folder in <code>elotest/results</code>.</td></tr>
+<tr><td>Elo missing or very wide for a configuration</td><td>It won or lost (nearly) every game against all levels. Add levels closer to its strength in <code>STOCKFISH_ELOS</code>, or ignore that configuration.</td></tr>
+<tr><td>Versions don't line up in the viewer</td><td>Configurations are matched by name. Use the same configuration names (and Stockfish settings) for every version.</td></tr>
+<tr><td>Viewer shows old data</td><td>It remembers what you loaded in this browser. Add the updated files again, or Remove all and reload.</td></tr>
+</table>
+
+<h3>Good habits</h3>
+<ul>
+<li>Commit and tag the code you test (e.g. tag <code>v8</code>), and use the same name as <code>ENGINE_VERSION</code>. Then every rating belongs to known code, and the compare test can use the same tag.</li>
+<li>Keep one suite as your standard (e.g. the four timed configurations at 100 games each), so every version is measured the same way.</li>
+<li>Use the Elo test for the big picture and the compare test to decide whether a single change helps.</li>
+</ul>
+</div>
+</body></html>
