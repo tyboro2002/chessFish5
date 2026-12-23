@@ -232,6 +232,12 @@ static int Minimax(const GameState& st, int depth, int alpha, int beta, bool all
         const bool isPromo    = isPawnMove && (toSqM >= 56 || toSqM <= 7);   // a pawn reaches the last rank
         const bool givesCheck = IsInCheck(s2, s2.whiteToMove);              // after the move: is the opponent (now to move) in check?
 
+        // LMR (late move reductions): late, quiet moves rarely turn out best, so their null-window
+        // search below goes one ply less deep. Never for the first moves, captures, promotions,
+        // pawn moves, checks, killer moves or moves with a good history, and never when in check.
+        const bool reduce = depth >= 3 && moveIndex >= 4 && !inCheckNode && !isCapture && !isPromo && !isPawnMove
+                         && !givesCheck && !IsKillerMove(depth, mv.first, toSqM) && GetHistoryScore(mv.first, toSqM) <= 0;
+
         // PVS (principal variation search): the first move is usually the best (move ordering),
         // so search it normally. For every other move only ask a yes/no question with a window
         // of width 1: "is this move better than the best so far?" (White: above alpha, Black:
@@ -245,14 +251,21 @@ static int Minimax(const GameState& st, int depth, int alpha, int beta, bool all
         }
         else if (maximizing) {
             // White: only ask "is this move better than alpha?"
-            val = Minimax(s2, depth - 1, alpha, alpha + 1);
-            if (!g_searchAborted && val > alpha && val < beta)
-                val = Minimax(s2, depth - 1, alpha, beta);    // yes: get its real score
+            // - (reduce ? 1 : 0): LMR. A late quiet move (reduce == true) is searched one ply less deep
+            // (depth - 2 instead of depth - 1). That is cheap, and usually enough to see it is not better.
+            val = Minimax(s2, depth - 1 - (reduce ? 1 : 0), alpha, alpha + 1);
+            if (!g_searchAborted && reduce && val > alpha)                         // shallow search says "better"?
+                val = Minimax(s2, depth - 1, alpha, alpha + 1);                    //   check it at full depth
+            if (!g_searchAborted && val > alpha && val < beta)                     // still better: exact score
+                val = Minimax(s2, depth - 1, alpha, beta);
         }
         else {
             // Black: only ask "is this move better (lower) than beta?"
-            val = Minimax(s2, depth - 1, beta - 1, beta);
-            if (!g_searchAborted && val > alpha && val < beta)
+            // - (reduce ? 1 : 0): LMR, one ply less deep for a late quiet move (see White above).
+            val = Minimax(s2, depth - 1 - (reduce ? 1 : 0), beta - 1, beta);
+            if (!g_searchAborted && reduce && val < beta)                         // shallow search says "better"?
+                val = Minimax(s2, depth - 1, beta - 1, beta);                    //   check it at full depth
+            if (!g_searchAborted && val > alpha && val < beta)                     // still better: exact score
                 val = Minimax(s2, depth - 1, alpha, beta);
         }
         ++moveIndex;
@@ -262,10 +275,9 @@ static int Minimax(const GameState& st, int depth, int alpha, int beta, bool all
         if (maximizing) alpha = std::max(alpha, best); else beta = std::min(beta, best);
         if (alpha >= beta) {
             // Cutoff. Remember quiet moves that caused it for move ordering.
-            int toSq = MoveToSq(mv.second);
-            if (!((occ >> toSq) & 1ULL)) {
-                UpdateKillerMove(depth, mv.first, toSq);
-                UpdateHistoryScore(mv.first, toSq, depth);
+            if (!isCapture) {   // isCapture also counts en passant
+                UpdateKillerMove(depth, mv.first, toSqM);
+                UpdateHistoryScore(mv.first, toSqM, depth);
             }
             break;
         }
@@ -310,9 +322,21 @@ static std::pair<int,int> MinimaxChooseMove(const GameState &st, int depth, int 
 	for (const auto &mv : moves) {
 		GameState s2 = st;
 		MovePiece(s2, mv.first, mv.second);
-		// Alpha-beta at the root too: only ask "is this better than the best so far?"
-		int whiteScore = white ? Minimax(s2, depth - 1, bestScore, INF)
-		                       : Minimax(s2, depth - 1, -INF, -bestScore);
+		// PVS at the root too. The first move (the previous iteration's best, searched first) gets the
+		// full window. Every other move only gets the yes/no question "better than the best so far?"
+		// (a window of width 1) and is searched again with a full window only if the answer is yes.
+		int whiteScore;
+		if (best.first == -1) {
+			whiteScore = Minimax(s2, depth - 1, -INF, INF);
+		} else if (white) {
+			whiteScore = Minimax(s2, depth - 1, bestScore, bestScore + 1);       // above bestScore?
+			if (!g_searchAborted && whiteScore > bestScore)
+				whiteScore = Minimax(s2, depth - 1, bestScore, INF);             // yes: its real score
+		} else {
+			whiteScore = Minimax(s2, depth - 1, -bestScore - 1, -bestScore);     // below -bestScore (White's view)?
+			if (!g_searchAborted && whiteScore < -bestScore)
+				whiteScore = Minimax(s2, depth - 1, -INF, -bestScore);           // yes: its real score
+		}
 		if (g_searchAborted) {
 			if (best.first == -1) return {-1, -1};
 			if (outPartial) *outPartial = true;
