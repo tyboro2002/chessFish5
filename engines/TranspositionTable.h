@@ -35,12 +35,32 @@ static inline int TTValueFromStore(int stored, int depth) {
 	return stored;
 }
 
-static constexpr size_t TT_SIZE = size_t(1) << 20; // 1M entries (~16-24 MB)
+// Number of entries: always a power of two (the index is key & (TT_SIZE - 1)).
+// Default 2^20 entries = 24 MB; the UCI option "Hash" changes it with SetHashMB().
+static size_t TT_SIZE = size_t(1) << 20;
+static constexpr int TT_DEFAULT_MB = 24;
 static bool g_useTranspositionTable = false;
 
 static std::vector<TTEntry> &TTTable() {
 	static std::vector<TTEntry> table(TT_SIZE);
 	return table;
+}
+
+// Resize the table to the largest power-of-two number of entries that fits in `mb` megabytes.
+// The table starts empty afterwards. Returns the size actually used, in MB.
+static double SetHashMB(int mb) {
+	if (mb < 1) mb = 1;
+	const size_t maxEntries = (size_t)mb * 1024 * 1024 / sizeof(TTEntry);
+	size_t n = 1;
+	while (n * 2 <= maxEntries) n *= 2;
+	TT_SIZE = n;
+	std::vector<TTEntry> &t = TTTable();       // (built at the new size if this is its first use)
+	if (t.size() != n) {
+		std::vector<TTEntry>().swap(t);        // free the old table first, so both never exist at once
+		t.resize(n);
+	}
+	std::fill(t.begin(), t.end(), TTEntry{});  // starts empty
+	return (double)n * sizeof(TTEntry) / (1024.0 * 1024.0);
 }
 
 static void UseTranspositionTable(bool on) { g_useTranspositionTable = on; }

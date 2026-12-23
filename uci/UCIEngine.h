@@ -133,6 +133,8 @@ static int RunUCI() {
         if (token == "uci") {
             std::cout << "id name ChessFish5\n";
             std::cout << "id author Tybo Verslype\n";
+            std::cout << "option name Hash type spin default " << TT_DEFAULT_MB << " min 1 max 4096\n";
+            std::cout << "option name Threads type spin default 1 min 1 max 1\n";   // the search is single-threaded
             std::cout << "option name UseTT type check default true\n";
             std::cout << "option name Engine type string default MinimaxIterative\n";
             std::cout << "option name Depth type spin default 10 min 1 max 20\n";
@@ -168,7 +170,16 @@ static int RunUCI() {
                 while (!optValue.empty() && optValue.back() == ' ') optValue.pop_back();
             }
             if (!optName.empty()) {
-                if (optName == "UseTT" || optName == "useTT") {
+                if (optName == "Hash") {
+                    try {
+                        double mb = SetHashMB(std::stoi(optValue));
+                        char buf[64];
+                        std::snprintf(buf, sizeof buf, "info string hash %.1f MB", mb);
+                        out(buf);
+                    } catch (...) {}
+                } else if (optName == "Threads") {
+                    // only 1 is supported; nothing to do
+                } else if (optName == "UseTT" || optName == "useTT") {
                     if (optValue == "true" || optValue == "1") { UseTranspositionTable(true); uciUseTT = true; }
                     else { UseTranspositionTable(false); uciUseTT = false; }
                 } else if (optName == "Engine") {
