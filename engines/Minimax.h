@@ -217,10 +217,45 @@ static int Minimax(const GameState& st, int depth, int alpha, int beta, bool all
     int best = maximizing ? std::numeric_limits<int>::min() / 2 : std::numeric_limits<int>::max() / 2;
     int bestFrom = -1, bestTo = -1;
 
+    int moveIndex = 0;
+    const bool inCheckNode = IsInCheck(st, st.whiteToMove);
+
     for (const auto &mv : moves) {
         GameState s2 = st;
         MovePiece(s2, mv.first, mv.second);
-        int val = Minimax(s2, depth - 1, alpha, beta);
+
+        // (PVS/LMR): facts about this move, used by the null-window search and LMR below
+        const int  toSqM      = MoveToSq(mv.second);   // target square 0..63 (promotion bits removed)
+        const bool isPawnMove = ((st.bitboards.whitePawns | st.bitboards.blackPawns) >> mv.first) & 1ULL;   // moving piece is a pawn
+        const bool isCapture  = ((occ >> toSqM) & 1ULL)                     // a piece stands on the target square
+                             || (isPawnMove && ((mv.first ^ toSqM) & 7));    // or en passant: a pawn changes file onto an empty square
+        const bool isPromo    = isPawnMove && (toSqM >= 56 || toSqM <= 7);   // a pawn reaches the last rank
+        const bool givesCheck = IsInCheck(s2, s2.whiteToMove);              // after the move: is the opponent (now to move) in check?
+
+        // PVS (principal variation search): the first move is usually the best (move ordering),
+        // so search it normally. For every other move only ask a yes/no question with a window
+        // of width 1: "is this move better than the best so far?" (White: above alpha, Black:
+        // below beta). Proving "no" needs just one good reply, so it is much cheaper than finding
+        // the exact score. Only when the answer is "yes" (rare) search again with the full window
+        // to get its real score. Same result as plain alpha-beta, less work.
+        int val;
+        if (moveIndex == 0) {
+            // first move: probably the best, search it normally
+            val = Minimax(s2, depth - 1, alpha, beta);
+        }
+        else if (maximizing) {
+            // White: only ask "is this move better than alpha?"
+            val = Minimax(s2, depth - 1, alpha, alpha + 1);
+            if (!g_searchAborted && val > alpha && val < beta)
+                val = Minimax(s2, depth - 1, alpha, beta);    // yes: get its real score
+        }
+        else {
+            // Black: only ask "is this move better (lower) than beta?"
+            val = Minimax(s2, depth - 1, beta - 1, beta);
+            if (!g_searchAborted && val > alpha && val < beta)
+                val = Minimax(s2, depth - 1, alpha, beta);
+        }
+        ++moveIndex;
         if (g_searchAborted) return 0; // don't store half-searched results
 
         if (maximizing ? (val > best) : (val < best)) { best = val; bestFrom = mv.first; bestTo = mv.second; }
