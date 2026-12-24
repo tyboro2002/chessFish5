@@ -14,6 +14,7 @@
 #include "../engines/TranspositionTable.h"
 #include "../move_generation/General.h"
 #include "../moving/General.h"
+#include "../Fen.h"
 
 // Minimal UCI loop. Call from main() when compiled with -DUCI.
 static int RunUCI() {
@@ -25,28 +26,8 @@ static int RunUCI() {
     bool uciUseBook = false;
     bool uciUseTT = true;
 
-    auto makeStartPosition = [&]() {
-        GameState s = {};
-        s.bitboards.whitePawns = 0x000000000000FF00ULL;
-        s.bitboards.whiteRooks = 0x0000000000000081ULL;
-        s.bitboards.whiteKnights = 0x0000000000000042ULL;
-        s.bitboards.whiteBishops = 0x0000000000000024ULL;
-        s.bitboards.whiteQueens = 0x0000000000000008ULL;
-        s.bitboards.whiteKing = 0x0000000000000010ULL;
-        s.bitboards.blackPawns = 0x00FF000000000000ULL;
-        s.bitboards.blackRooks = 0x8100000000000000ULL;
-        s.bitboards.blackKnights = 0x4200000000000000ULL;
-        s.bitboards.blackBishops = 0x2400000000000000ULL;
-        s.bitboards.blackQueens = 0x0800000000000000ULL;
-        s.bitboards.blackKing = 0x1000000000000000ULL;
-        s.whiteToMove = true;
-        s.castlingRights = 0x0F;
-        s.enPassantSquare = 0;
-        s.halfmoveClock = 0;
-        s.fullmoveNumber = 1;
-        s.zobristHash = 0;
-        return s;
-    };
+    // Positions come from Fen.h: StartPosition() and FromFen(fields)
+    auto makeStartPosition = []() { return StartPosition(); };
 
     auto algToSq = [](const std::string &mv, int idx)->int {
         int file = mv[idx] - 'a';
@@ -63,42 +44,7 @@ static int RunUCI() {
         MovePiece(s, from, to, promo);
     };
 
-    // Build a GameState from a FEN string (board, side, castling, en passant, clocks)
-    auto parseFen = [&](const std::vector<std::string> &parts) {
-        GameState s = {};
-        if (parts.empty()) return makeStartPosition();
-        auto &bb = s.bitboards;
-        int rank = 7, file = 0;
-        for (char c : parts[0]) {
-            if (c == '/') { --rank; file = 0; continue; }
-            if (c >= '1' && c <= '8') { file += c - '0'; continue; }
-            if (rank < 0 || file > 7) break;
-            uint64_t m = 1ULL << (rank * 8 + file);
-            switch (c) {
-                case 'P': bb.whitePawns |= m; break;   case 'p': bb.blackPawns |= m; break;
-                case 'N': bb.whiteKnights |= m; break; case 'n': bb.blackKnights |= m; break;
-                case 'B': bb.whiteBishops |= m; break; case 'b': bb.blackBishops |= m; break;
-                case 'R': bb.whiteRooks |= m; break;   case 'r': bb.blackRooks |= m; break;
-                case 'Q': bb.whiteQueens |= m; break;  case 'q': bb.blackQueens |= m; break;
-                case 'K': bb.whiteKing |= m; break;    case 'k': bb.blackKing |= m; break;
-            }
-            ++file;
-        }
-        s.whiteToMove = (parts.size() < 2 || parts[1] != "b");
-        if (parts.size() >= 3) {
-            for (char c : parts[2]) {
-                if (c == 'K') s.castlingRights |= CASTLE_WHITE_K;
-                if (c == 'Q') s.castlingRights |= CASTLE_WHITE_Q;
-                if (c == 'k') s.castlingRights |= CASTLE_BLACK_K;
-                if (c == 'q') s.castlingRights |= CASTLE_BLACK_Q;
-            }
-        }
-        if (parts.size() >= 4 && parts[3].size() == 2 && parts[3] != "-")
-            s.enPassantSquare = (uint8_t)(algToSq(parts[3], 0) + 1); // 1-based, 0 = none
-        try { if (parts.size() >= 5) s.halfmoveClock = (uint8_t)std::stoi(parts[4]); } catch (...) {}
-        try { s.fullmoveNumber = (parts.size() >= 6) ? (uint16_t)std::stoi(parts[5]) : 1; } catch (...) { s.fullmoveNumber = 1; }
-        return s;
-    };
+    auto parseFen = [](const std::vector<std::string> &parts) { return FromFen(parts); };
 
     GameState currentPos = makeStartPosition();
 

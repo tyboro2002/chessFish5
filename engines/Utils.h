@@ -47,7 +47,7 @@ static inline int EvaluateMaterial(const GameState &st) {
 
     // Positional evaluation
     auto countIsolatedPawns = [](uint64_t pawns) -> int {
-        uint64_t files = 0x0101010101010101ULL; // mask for each file
+        uint64_t files = FILE_A; // file a, shifted to each file below
         int isolated = 0;
         for (int i = 0; i < 8; ++i) {
             uint64_t fileMask = files << i;
@@ -65,7 +65,6 @@ static inline int EvaluateMaterial(const GameState &st) {
 
     // King safety (penalize exposed kings)
     auto countKingExposure = [](uint64_t king, uint64_t pawns) -> int {
-        constexpr uint64_t FILE_A = 0x0101010101010101ULL, FILE_H = 0x8080808080808080ULL;
         // squares next to the king; masks stop the sideways shifts wrapping to the other edge
         uint64_t kingZone = king | (king << 8) | (king >> 8) | ((king << 1) & ~FILE_A) | ((king >> 1) & ~FILE_H);
         return __builtin_popcountll(kingZone & ~pawns);

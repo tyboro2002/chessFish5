@@ -108,3 +108,30 @@ target_compile_definitions(ChessFishCompareTest PRIVATE
     COMPARETEST_CURRENT_ENGINE="$<TARGET_FILE:ChessFish5UCI>"
     COMPARETEST_PROJECT_DIR="${CMAKE_SOURCE_DIR}"
     COMPARETEST_RESULTS_DIR="${CMAKE_SOURCE_DIR}/comparetest/results")
+
+# Move-generation tests (perft, unique root moves, side flips, HasAnyLegalMove) without the GUI.
+# Run: ChessFishTests  (exit code 0 = all passed), or `ctest` in the build folder.
+add_executable(ChessFishTests tests/main_tests.cpp)
+target_link_libraries(ChessFishTests Threads::Threads)   # the UCI tests run the UCI loop, which searches on a thread
+target_compile_options(ChessFishTests PRIVATE
+    $<$<CONFIG:Release>:-O3>
+    $<$<CONFIG:RelWithDebInfo>:-O3>
+    $<$<CONFIG:Release>:-march=native>
+    $<$<CONFIG:RelWithDebInfo>:-march=native>
+)
+enable_testing()
+add_test(NAME MoveGenerationTests COMMAND ChessFishTests)
+
+# Timing benchmark without the GUI: perft speed, move functions, evaluation and search speed.
+# Settings in timing/settings.hpp (command-line arguments override them). Results: timing/results.
+add_executable(ChessFishTiming timing/main_timing.cpp)
+target_compile_options(ChessFishTiming PRIVATE
+    $<$<CONFIG:Release>:-O3>
+    $<$<CONFIG:RelWithDebInfo>:-O3>
+    $<$<CONFIG:Release>:-march=native>
+    $<$<CONFIG:RelWithDebInfo>:-march=native>
+)
+target_compile_definitions(ChessFishTiming PRIVATE
+    TIMING_RESULTS_DIR="${CMAKE_SOURCE_DIR}/timing/results"
+    TIMING_PROJECT_DIR="${CMAKE_SOURCE_DIR}")
+target_link_libraries(ChessFishTiming Threads::Threads)

@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>ChessFish5 test guide</title>
+<link rel="stylesheet" href="guide.css">
+<style>@page { @bottom-left { content: "ChessFish5 test guide"; } }  /* footer title */
+/* boards: made by docs/tools/test_boards.py into img/tests/ */
+.boards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4pt 10pt; margin: 4pt 0 10pt; }
+.boards.b3 { grid-template-columns: repeat(3, 1fr); }
+.boards figure, .pos figure, .pair figure { margin: 0; break-inside: avoid; }
+.boards img, .pos img, .pair img { border: none; border-radius: 0; width: 100%; }
+.boards figcaption, .pair figcaption { font-size: 8pt; line-height: 1.3; margin-top: 1pt; }
+.pos { display: flex; gap: 12pt; align-items: flex-start; break-inside: avoid; margin: 4pt 0 10pt; }
+.pos > figure { width: 50mm; flex: none; }
+.pos > div { flex: 1; }
+.pos h3 { margin-top: 0; }
+.pairs { display: grid; grid-template-columns: 1fr 1fr; gap: 6pt 16pt; margin: 4pt 0 10pt; }
+.pair { break-inside: avoid; }
+.pair .two { display: flex; align-items: center; gap: 4pt; }
+.pair .two figure { flex: 1; }
+.pair .two .to { font-size: 14pt; color: #e3261c; font-weight: 700; }
+.pair p { font-size: 8.8pt; margin: 1pt 0 0; line-height: 1.35; }
+code.fen { font-size: 7.6pt; word-break: break-all; }
+.yes { color: #1f7a45; font-weight: 700; } .no { color: #c0211a; font-weight: 700; }
+table.wrap td:first-child { white-space: normal; }
+td.n { text-align: right; font-variant-numeric: tabular-nums; }
+.legend span { display: inline-block; margin-right: 14pt; font-size: 8.8pt; }
+.legend i { display: inline-block; width: 18pt; height: 5pt; border-radius: 3pt; vertical-align: middle; margin-right: 4pt; }
+</style>
+</head><body>
+
+<div class="cover">
+  <div class="band">
+    <div class="kicker">ChessFish5 · Tests</div>
+    <h1>Test guide</h1>
+    <div class="sub"><b>ChessFishTests</b> checks the parts of the engine that have one right answer: move generation, making moves, the hash, the rules, FEN, the evaluation's symmetry, the search basics, the transposition table, UCI and time handling. This guide explains every test and shows every position it uses.</div>
+  </div>
+<pre class="term"><i>$</i> <b>./ChessFishTests</b>
+=== move generation ===
+Running perft suite (7 positions)
+  start position
+    depth 1: 20 [OK]
+    …
+    depth 6: 119060324 [OK]  1.39 s
+  …
+=== Zobrist hash ===        Zobrist hash: 4 checks passed
+=== special moves ===       special moves: 23 checks passed
+  …
+=== time management ===     time management: 9 checks passed
+
+ChessFishTests: all 10 groups passed</pre>
+  <div class="toc">
+    <div><b>1</b> Running the tests</div>
+    <div><b>2</b> Move generation</div>
+    <div><b>3</b> Zobrist hash</div>
+    <div><b>4</b> Special moves</div>
+    <div><b>5</b> Game-end rules</div>
+    <div><b>6</b> FEN</div>
+    <div><b>7</b> Evaluation symmetry</div>
+    <div><b>8</b> Search sanity</div>
+    <div><b>9</b> Transposition table</div>
+    <div><b>10</b> UCI</div>
+    <div><b>11</b> Time management</div>
+    <div><b>12</b> Adding a test</div>
+  </div>
+  <div class="meta">Files: tests/main_tests.cpp · tests/Moves.h · tests/State.h · tests/Eval.h · tests/Search.h · tests/TT.h · tests/Uci.h · Fen.h · CMakeLists.txt. Board pictures: docs/tools/test_boards.py. Written December 2026.</div>
+</div>
+<div class="section">
+<h2>1 · Running the tests</h2>
+<p>The tests are one program, <b>ChessFishTests</b> (a CMake target, no GUI libraries). It runs ten groups one after the other and ends with a summary. Its exit code is 0 when everything passed and 1 when anything failed, so scripts and <code>ctest</code> can use it too.</p>
+<pre class="term"><i>$</i> <b>cmake --build out/build/WSL-GCC-Release --target ChessFishTests</b>
+<i>$</i> <b>./out/build/WSL-GCC-Release/ChessFishTests</b>        <i># or, in the build folder:</i> <b>ctest --output-on-failure</b></pre>
+<p>In Visual Studio: pick <b>ChessFishTests</b> as the startup item and press Ctrl+F5. Use a <b>Release</b> build: the whole run then takes about 10 seconds; a Debug build is many times slower.</p>
+<table>
+<tr><th>Group</th><th>File</th><th>What it checks</th><th>Time</th></tr>
+<tr><td>move generation</td><td><code>tests/Moves.h</code></td><td>perft on 7 positions, unique root moves, side to move flips, HasAnyLegalMove on 26 positions</td><td>~2 s</td></tr>
+<tr><td>Zobrist hash</td><td><code>tests/State.h</code></td><td>the hash MovePiece keeps equals the hash computed from scratch</td><td>&lt;1 s</td></tr>
+<tr><td>special moves</td><td><code>tests/State.h</code></td><td>the exact position after castling, en passant, promotions; castling rights; clocks</td><td>&lt;1 s</td></tr>
+<tr><td>game-end rules</td><td><code>tests/State.h</code></td><td>checkmate, stalemate, insufficient material, 50-move rule, threefold repetition</td><td>&lt;1 s</td></tr>
+<tr><td>FEN</td><td><code>tests/State.h</code></td><td>FromFen reads every field; ToFen and FromFen give back the same position</td><td>&lt;1 s</td></tr>
+<tr><td>evaluation symmetry</td><td><code>tests/Eval.h</code></td><td>a position and its colour-swapped mirror get opposite scores</td><td>&lt;1 s</td></tr>
+<tr><td>search sanity</td><td><code>tests/Search.h</code></td><td>mates, a free queen, a stalemate trap, the only move, always a legal move</td><td>~1 s</td></tr>
+<tr><td>transposition table</td><td><code>tests/TT.h</code></td><td>store and probe, bounds, replacement, mate scores, resizing; search sanity again with the table on</td><td>~1 s</td></tr>
+<tr><td>UCI</td><td><code>tests/Uci.h</code></td><td>the UCI commands, legal bestmoves, promotions, the Hash and UseTT options</td><td>&lt;1 s</td></tr>
+<tr><td>time management</td><td><code>tests/Uci.h</code></td><td>movetime, a clock, very little time, go infinite + stop</td><td>~4 s</td></tr>
+</table>
+<p>A failing check prints one line starting with <code>FAIL</code>: what was tested, what came out and what was expected. The last line names every group that failed.</p>
+<div class="tip"><p><b>When to run it:</b> after every change to the engine, before you start a bench. Ten seconds here can save an hour of games with a broken engine.</p></div>
+<p class="legend"><b>On the boards in this guide:</b> <span><i style="background:#1f9d55"></i>the move that should be played</span><span><i style="background:#e3261c"></i>the move the test makes, or a wrong move</span><span><i style="background:#5b6069"></i>moves that lead to the position</span></p>
+</div>
+<div class="section pb">
+<h2>2 · Move generation</h2>
+<p><b>Perft</b> (performance test) counts every possible move sequence to a fixed depth. Depth 1 is the number of legal moves; depth 2 the number of move pairs, and so on. For well-known positions the exact counts are published (Chess Programming Wiki, "Perft Results"). If the generator makes even one wrong move somewhere, the count is off. It's the standard way chess programmers test move generation.</p>
+<p>The perft in <code>tests/Moves.h</code> uses <code>GenerateAllMoves</code> (a promotion counts as 4 moves: queen, rook, bishop, knight) and counts the last level without playing the moves (<code>CountLegalMoves</code>), so it's fast: depth 6 from the start position takes about 1.4 seconds. The positions are in the table <code>PERFT_CASES</code>; adding one is one line.</p>
+<div class="pos"><figure><img src="img/tests/perft_start.svg"><figcaption><code class="fen">rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1</code></figcaption></figure><div><h3>Start position</h3><p>The basic test: every piece type from the opening position. Catches broken piece moves and wrong move counts, but not castling, en passant or promotion, because none of them can happen in the first 6 plies.</p>
+<table style="width:60%"><tr><th>Depth</th><th style="text-align:right">Positions</th></tr><tr><td>depth 1</td><td class="n">20</td></tr><tr><td>depth 2</td><td class="n">400</td></tr><tr><td>depth 3</td><td class="n">8,902</td></tr><tr><td>depth 4</td><td class="n">197,281</td></tr><tr><td>depth 5</td><td class="n">4,865,609</td></tr><tr><td>depth 6</td><td class="n">119,060,324</td></tr></table></div></div>
+<div class="pos"><figure><img src="img/tests/perft_kiwipete.svg"><figcaption><code class="fen">r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1</code></figcaption></figure><div><h3>Kiwipete</h3><p>The most famous test position. Both sides can castle on both sides, with attacked squares near the kings, pinned pieces, a pawn that can capture en passant after a double push, and promotions a few moves in.</p>
+<table style="width:60%"><tr><th>Depth</th><th style="text-align:right">Positions</th></tr><tr><td>depth 1</td><td class="n">48</td></tr><tr><td>depth 2</td><td class="n">2,039</td></tr><tr><td>depth 3</td><td class="n">97,862</td></tr><tr><td>depth 4</td><td class="n">4,085,603</td></tr></table></div></div>
+<div class="pos"><figure><img src="img/tests/perft_pos3.svg"><figcaption><code class="fen">8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1</code></figcaption></figure><div><h3>Position 3</h3><p>Few pieces, many tricks: the rook on the same rank as both kings makes en passant captures illegal (they would expose a king), and discovered checks are everywhere. Catches legality bugs.</p>
+<table style="width:60%"><tr><th>Depth</th><th style="text-align:right">Positions</th></tr><tr><td>depth 1</td><td class="n">14</td></tr><tr><td>depth 2</td><td class="n">191</td></tr><tr><td>depth 3</td><td class="n">2,812</td></tr><tr><td>depth 4</td><td class="n">43,238</td></tr><tr><td>depth 5</td><td class="n">674,624</td></tr><tr><td>depth 6</td><td class="n">11,030,083</td></tr></table></div></div>
+<div class="pos"><figure><img src="img/tests/perft_pos4.svg"><figcaption><code class="fen">r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1</code></figcaption></figure><div><h3>Position 4</h3><p>White is in check at once; promotions with and without capture, for both colours, and castling with pieces attacked.</p>
+<table style="width:60%"><tr><th>Depth</th><th style="text-align:right">Positions</th></tr><tr><td>depth 1</td><td class="n">6</td></tr><tr><td>depth 2</td><td class="n">264</td></tr><tr><td>depth 3</td><td class="n">9,467</td></tr><tr><td>depth 4</td><td class="n">422,333</td></tr><tr><td>depth 5</td><td class="n">15,833,292</td></tr></table></div></div>
+<div class="pos"><figure><img src="img/tests/perft_pos4m.svg"><figcaption><code class="fen">r2q1rk1/pP1p2pp/Q4n2/bbp1p3/Np6/1B3NBn/pPPP1PPP/R3K2R b KQ - 0 1</code></figcaption></figure><div><h3>Position 4, mirrored</h3><p>The same position with the colours swapped and Black to move. The counts must be identical: if they differ, one colour is handled differently from the other.</p>
+<table style="width:60%"><tr><th>Depth</th><th style="text-align:right">Positions</th></tr><tr><td>depth 1</td><td class="n">6</td></tr><tr><td>depth 2</td><td class="n">264</td></tr><tr><td>depth 3</td><td class="n">9,467</td></tr><tr><td>depth 4</td><td class="n">422,333</td></tr><tr><td>depth 5</td><td class="n">15,833,292</td></tr></table></div></div>
+<div class="pos"><figure><img src="img/tests/perft_pos5.svg"><figcaption><code class="fen">rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8</code></figcaption></figure><div><h3>Position 5</h3><p>A pawn on d7 that can promote by capturing, a knight giving check, and castling rights for one side only. Catches promotion-with-capture bugs.</p>
+<table style="width:60%"><tr><th>Depth</th><th style="text-align:right">Positions</th></tr><tr><td>depth 1</td><td class="n">44</td></tr><tr><td>depth 2</td><td class="n">1,486</td></tr><tr><td>depth 3</td><td class="n">62,379</td></tr><tr><td>depth 4</td><td class="n">2,103,487</td></tr></table></div></div>
+<div class="pos"><figure><img src="img/tests/perft_pos6.svg"><figcaption><code class="fen">r4rk1/1pp1qppp/p1np1n2/2b1p1B1/2B1P1b1/P1NP1N2/1PP1QPPP/R4RK1 w - - 0 10</code></figcaption></figure><div><h3>Position 6</h3><p>A normal, quiet middlegame with many pieces: catches mistakes that only show up with a full board, such as wrong sliding-piece blocking.</p>
+<table style="width:60%"><tr><th>Depth</th><th style="text-align:right">Positions</th></tr><tr><td>depth 1</td><td class="n">46</td></tr><tr><td>depth 2</td><td class="n">2,079</td></tr><tr><td>depth 3</td><td class="n">89,890</td></tr><tr><td>depth 4</td><td class="n">3,894,594</td></tr></table></div></div>
+<h3>Unique root moves</h3>
+<p>From the start position, the 20 moves <code>GenerateMovesForSquare</code> gives must all be different. A move listed twice would make perft too high and the search waste time.</p>
+</div>
+<div class="section pb">
+<h3>Side to move flips</h3>
+<p>After every kind of move, <code>MovePiece</code> must hand the turn to the other side. Each board shows the move the test plays (red), for White and for Black: a pawn push, a capture, castling, en passant, a pawn reaching the last rank and a double push.</p>
+<div class="boards"><figure><img src="img/tests/flip_w1.svg"><figcaption>White e2–e4 (also tested a second time as a double push)</figcaption></figure><figure><img src="img/tests/flip_w2.svg"><figcaption>White Rxa2: capture</figcaption></figure><figure><img src="img/tests/flip_w3.svg"><figcaption>White O-O: castling</figcaption></figure><figure><img src="img/tests/flip_w4.svg"><figcaption>White exd6: en passant</figcaption></figure><figure><img src="img/tests/flip_w5.svg"><figcaption>White e7–e8: promotion</figcaption></figure><figure><img src="img/tests/flip_b1.svg"><figcaption>Black e7–e6</figcaption></figure><figure><img src="img/tests/flip_b2.svg"><figcaption>Black Rxa7: capture</figcaption></figure><figure><img src="img/tests/flip_b3.svg"><figcaption>Black O-O: castling</figcaption></figure><figure><img src="img/tests/flip_b4.svg"><figcaption>Black exd3: en passant</figcaption></figure><figure><img src="img/tests/flip_b5.svg"><figcaption>Black e2–e1: promotion</figcaption></figure><figure><img src="img/tests/flip_b6.svg"><figcaption>Black e7–e5: double push</figcaption></figure></div>
+<p>These positions have no kings: the test is only about the turn passing, not about legal play.</p>
+</div>
+<div class="section pb">
+<h3>HasAnyLegalMove</h3>
+<p><code>HasAnyLegalMove</code> answers "does the side to move have at least one legal move?" It decides checkmate and stalemate, so a wrong answer ends games too early or lets them run on in a lost position. Each board says who is to move and the right answer: <span class="yes">yes</span> (at least one legal move) or <span class="no">no</span> (none: checkmate or stalemate).</p>
+<div class="boards"><figure><img src="img/tests/has_A.svg"><figcaption><b>A</b> · Stalemate example<br>Black to move: <span class="no">no</span></figcaption></figure><figure><img src="img/tests/has_B.svg"><figcaption><b>B</b> · Castling available<br>White to move: <span class="yes">yes</span></figcaption></figure><figure><img src="img/tests/has_C.svg"><figcaption><b>C</b> · Pawn single push<br>White to move: <span class="yes">yes</span></figcaption></figure><figure><img src="img/tests/has_D.svg"><figcaption><b>D</b> · En passant available<br>White to move: <span class="yes">yes</span></figcaption></figure><figure><img src="img/tests/has_E.svg"><figcaption><b>E</b> · Promotion available<br>White to move: <span class="yes">yes</span></figcaption></figure><figure><img src="img/tests/has_F.svg"><figcaption><b>F</b> · King moves available<br>White to move: <span class="yes">yes</span></figcaption></figure><figure><img src="img/tests/has_G.svg"><figcaption><b>G</b> · Blocked pawns, no moves<br>White to move: <span class="no">no</span></figcaption></figure><figure><img src="img/tests/has_H.svg"><figcaption><b>H</b> · Black king moves<br>Black to move: <span class="yes">yes</span></figcaption></figure><figure><img src="img/tests/has_I.svg"><figcaption><b>I</b> · In check, capture escapes<br>White to move: <span class="yes">yes</span></figcaption></figure><figure><img src="img/tests/has_J.svg"><figcaption><b>J</b> · Checkmate<br>Black to move: <span class="no">no</span></figcaption></figure><figure><img src="img/tests/has_K.svg"><figcaption><b>K</b> · Protected pawn, no moves<br>Black to move: <span class="no">no</span></figcaption></figure><figure><img src="img/tests/has_L.svg"><figcaption><b>L</b> · Kings close, not adjacent<br>White to move: <span class="yes">yes</span></figcaption></figure><figure><img src="img/tests/has_M.svg"><figcaption><b>M</b> · Lone queen has moves<br>White to move: <span class="yes">yes</span></figcaption></figure><figure><img src="img/tests/has_N.svg"><figcaption><b>N</b> · Knight has moves<br>White to move: <span class="yes">yes</span></figcaption></figure><figure><img src="img/tests/has_O.svg"><figcaption><b>O</b> · Rook has moves<br>White to move: <span class="yes">yes</span></figcaption></figure><figure><img src="img/tests/has_P.svg"><figcaption><b>P</b> · Rook blocked, no moves<br>White to move: <span class="no">no</span></figcaption></figure><figure><img src="img/tests/has_Q.svg"><figcaption><b>Q</b> · King in check can escape<br>White to move: <span class="yes">yes</span></figcaption></figure><figure><img src="img/tests/has_R.svg"><figcaption><b>R</b> · Another checkmate<br>Black to move: <span class="no">no</span></figcaption></figure><figure><img src="img/tests/has_S.svg"><figcaption><b>S</b> · Pawn capture available<br>White to move: <span class="yes">yes</span></figcaption></figure><figure><img src="img/tests/has_T.svg"><figcaption><b>T</b> · Blocked promotion, no moves<br>White to move: <span class="no">no</span></figcaption></figure><figure><img src="img/tests/has_U.svg"><figcaption><b>U</b> · Several pieces have moves<br>White to move: <span class="yes">yes</span></figcaption></figure><figure><img src="img/tests/has_V.svg"><figcaption><b>V</b> · Queen boxed in, no moves<br>White to move: <span class="no">no</span></figcaption></figure><figure><img src="img/tests/has_W.svg"><figcaption><b>W</b> · Queen has moves<br>White to move: <span class="yes">yes</span></figcaption></figure><figure><img src="img/tests/has_X.svg"><figcaption><b>X</b> · Seven queens, no moves<br>Black to move: <span class="no">no</span></figcaption></figure><figure><img src="img/tests/has_Y.svg"><figcaption><b>Y</b> · Pawn double push<br>White to move: <span class="yes">yes</span></figcaption></figure><figure><img src="img/tests/has_Z.svg"><figcaption><b>Z</b> · Kings far apart, black<br>Black to move: <span class="yes">yes</span></figcaption></figure></div>
+</div>
+<div class="section pb">
+<h2>3 · Zobrist hash</h2>
+<p>Every position has a 64-bit <b>Zobrist hash</b>: one random number for each piece on each square, the side to move, the castling rights and the en passant file, combined with XOR. <code>MovePiece</code> doesn't recompute it after each move; it updates it (takes off what changed, puts on the new parts). That is fast, but easy to get wrong for the special parts: a castling rook, a captured en passant pawn, castling rights that are lost. A wrong hash isn't visible: the engine plays on, but the transposition table returns results for the wrong position and repetitions are missed, which quietly costs Elo.</p>
+<h3>What is tested</h3>
+<ul>
+<li><b>Incremental = from scratch.</b> 2,000 random games (a fixed seed, so always the same games) are played from the 7 start positions below. After every move, the hash <code>MovePiece</code> keeps must equal <code>ComputeZobrist</code> of the position: about 367,000 positions.</li>
+<li><b>Transpositions.</b> The same position reached in a different move order must get the same hash: Nf3 Nf6 Nc3 Nc6 and Nc3 Nc6 Nf3 Nf6 lead to the position on the left below.</li>
+<li><b>What must change the hash.</b> The same board with the other side to move, or without castling rights, must give a different hash (right board).</li>
+</ul>
+<p>The random games start from the start position, the 5 perft positions from Kiwipete to position 6, and one position with an en passant capture available at once (middle board: d6, marked).</p>
+<div class="boards b3"><figure><img src="img/tests/zob_transpo.svg"><figcaption>Reached by Nf3 Nf6 Nc3 Nc6 and by Nc3 Nc6 Nf3 Nf6: same hash</figcaption></figure><figure><img src="img/tests/zob_ep.svg"><figcaption>Start position for random games: e5xd6 en passant is possible at once</figcaption></figure><figure><img src="img/tests/zob_castle.svg"><figcaption>White to move vs Black to move, KQkq vs no castling rights: four different hashes</figcaption></figure></div>
+<div class="tip"><p>En passant only changes the hash when a pawn can really capture there (FIDE rule for repetitions). That is why the hash uses <code>EpKey</code>, and why a position after e2–e4 with no black pawn on d4 or f4 has the same hash as without the en passant square.</p></div>
+</div>
+<div class="section pb">
+<h2>4 · Special moves</h2>
+<p>Perft only counts moves; it never looks at the position a move leaves behind. These tests play one move and compare the complete result with the expected FEN: every piece, the side to move, the castling rights, the en passant square and both clocks. Left: the position and the move played (red); right: the expected result (move highlighted). Below each pair: what it checks.</p>
+<div class="pairs"><div class="pair"><div class="two"><figure><img src="img/tests/sp_wOO_a.svg"></figure><span class="to">→</span><figure><img src="img/tests/sp_wOO_b.svg"></figure></div>
+<p><b>White O-O.</b> King to g1, rook h1 to f1; White loses both castling rights (kq left); halfmove clock +1.<br><code class="fen">r3k2r/8/8/8/8/8/8/R4RK1 b kq - 1 1</code></p></div><div class="pair"><div class="two"><figure><img src="img/tests/sp_wOOO_a.svg"></figure><span class="to">→</span><figure><img src="img/tests/sp_wOOO_b.svg"></figure></div>
+<p><b>White O-O-O.</b> King to c1, rook a1 to d1; White loses both rights.<br><code class="fen">r3k2r/8/8/8/8/8/8/2KR3R b kq - 1 1</code></p></div><div class="pair"><div class="two"><figure><img src="img/tests/sp_bOO_a.svg"></figure><span class="to">→</span><figure><img src="img/tests/sp_bOO_b.svg"></figure></div>
+<p><b>Black O-O.</b> King to g8, rook h8 to f8; Black loses both rights; the move number goes up (Black moved).<br><code class="fen">r4rk1/8/8/8/8/8/8/R3K2R w KQ - 1 2</code></p></div><div class="pair"><div class="two"><figure><img src="img/tests/sp_bOOO_a.svg"></figure><span class="to">→</span><figure><img src="img/tests/sp_bOOO_b.svg"></figure></div>
+<p><b>Black O-O-O.</b> King to c8, rook a8 to d8.<br><code class="fen">2kr3r/8/8/8/8/8/8/R3K2R w KQ - 1 2</code></p></div><div class="pair"><div class="two"><figure><img src="img/tests/sp_kstep_a.svg"></figure><span class="to">→</span><figure><img src="img/tests/sp_kstep_b.svg"></figure></div>
+<p><b>King steps (no castling).</b> Ke2 loses both of White&#x27;s rights; no rook moves.<br><code class="fen">r3k2r/8/8/8/8/8/4K3/R6R b kq - 1 1</code></p></div><div class="pair"><div class="two"><figure><img src="img/tests/sp_rookh1_a.svg"></figure><span class="to">→</span><figure><img src="img/tests/sp_rookh1_b.svg"></figure></div>
+<p><b>Rook h1 moves.</b> Only the kingside right goes: Qkq left.<br><code class="fen">r3k2r/8/8/8/8/8/7R/R3K3 b Qkq - 1 1</code></p></div><div class="pair"><div class="two"><figure><img src="img/tests/sp_rooka1_a.svg"></figure><span class="to">→</span><figure><img src="img/tests/sp_rooka1_b.svg"></figure></div>
+<p><b>Rook a1 moves.</b> Only the queenside right goes: Kkq left.<br><code class="fen">r3k2r/8/8/8/8/8/R7/4K2R b Kkq - 1 1</code></p></div><div class="pair"><div class="two"><figure><img src="img/tests/sp_rxa8_a.svg"></figure><span class="to">→</span><figure><img src="img/tests/sp_rxa8_b.svg"></figure></div>
+<p><b>Rook takes rook on a8.</b> White loses Q (its rook left a1), Black loses q (its rook was captured on a8); the capture resets the halfmove clock.<br><code class="fen">R3k2r/8/8/8/8/8/8/4K2R b Kk - 0 1</code></p></div><div class="pair"><div class="two"><figure><img src="img/tests/sp_epset_a.svg"></figure><span class="to">→</span><figure><img src="img/tests/sp_epset_b.svg"></figure></div>
+<p><b>Double push sets en passant.</b> After e2–e4 the en passant square is e3.<br><code class="fen">rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1</code></p></div><div class="pair"><div class="two"><figure><img src="img/tests/sp_epclear_a.svg"></figure><span class="to">→</span><figure><img src="img/tests/sp_epclear_b.svg"></figure></div>
+<p><b>…and the next move clears it.</b> After any other move the square is gone again.<br><code class="fen">rnbqkb1r/pppppppp/5n2/8/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 1 2</code></p></div><div class="pair"><div class="two"><figure><img src="img/tests/sp_epwhite_a.svg"></figure><span class="to">→</span><figure><img src="img/tests/sp_epwhite_b.svg"></figure></div>
+<p><b>White captures en passant.</b> exd6: the black pawn on d5 disappears.<br><code class="fen">4k3/8/3P4/8/8/8/8/4K3 b - - 0 1</code></p></div><div class="pair"><div class="two"><figure><img src="img/tests/sp_epblack_a.svg"></figure><span class="to">→</span><figure><img src="img/tests/sp_epblack_b.svg"></figure></div>
+<p><b>Black captures en passant.</b> dxe3: the white pawn on e4 disappears.<br><code class="fen">4k3/8/8/8/8/4p3/8/4K3 w - - 0 2</code></p></div><div class="pair"><div class="two"><figure><img src="img/tests/sp_promoQ_a.svg"></figure><span class="to">→</span><figure><img src="img/tests/sp_promoQ_b.svg"></figure></div>
+<p><b>Promotion to queen.</b> b7–b8=Q.<br><code class="fen">1Q2k3/8/8/8/8/8/8/4K3 b - - 0 1</code></p></div><div class="pair"><div class="two"><figure><img src="img/tests/sp_promoR_a.svg"></figure><span class="to">→</span><figure><img src="img/tests/sp_promoR_b.svg"></figure></div>
+<p><b>Promotion to rook.</b> b7–b8=R.<br><code class="fen">1R2k3/8/8/8/8/8/8/4K3 b - - 0 1</code></p></div><div class="pair"><div class="two"><figure><img src="img/tests/sp_promoB_a.svg"></figure><span class="to">→</span><figure><img src="img/tests/sp_promoB_b.svg"></figure></div>
+<p><b>Promotion to bishop.</b> b7–b8=B.<br><code class="fen">1B2k3/8/8/8/8/8/8/4K3 b - - 0 1</code></p></div><div class="pair"><div class="two"><figure><img src="img/tests/sp_promoN_a.svg"></figure><span class="to">→</span><figure><img src="img/tests/sp_promoN_b.svg"></figure></div>
+<p><b>Promotion to knight.</b> b7–b8=N (also tested with the piece encoded in the move, as GenerateAllMoves makes it).<br><code class="fen">1N2k3/8/8/8/8/8/8/4K3 b - - 0 1</code></p></div><div class="pair"><div class="two"><figure><img src="img/tests/sp_promoXN_a.svg"></figure><span class="to">→</span><figure><img src="img/tests/sp_promoXN_b.svg"></figure></div>
+<p><b>Capture and promote.</b> bxa8=N takes the rook: Black also loses its queenside right.<br><code class="fen">N3k3/8/8/8/8/8/8/4K3 b - - 0 1</code></p></div><div class="pair"><div class="two"><figure><img src="img/tests/sp_promoBlack_a.svg"></figure><span class="to">→</span><figure><img src="img/tests/sp_promoBlack_b.svg"></figure></div>
+<p><b>Black promotes.</b> g2–g1=Q; the move number goes up.<br><code class="fen">4k3/8/8/8/8/8/8/K5q1 w - - 0 2</code></p></div><div class="pair"><div class="two"><figure><img src="img/tests/sp_quiet_a.svg"></figure><span class="to">→</span><figure><img src="img/tests/sp_quiet_b.svg"></figure></div>
+<p><b>Quiet piece move.</b> Halfmove clock 7 → 8.<br><code class="fen">4k3/8/8/8/8/8/R3P3/4K3 b - - 8 20</code></p></div><div class="pair"><div class="two"><figure><img src="img/tests/sp_pawnclock_a.svg"></figure><span class="to">→</span><figure><img src="img/tests/sp_pawnclock_b.svg"></figure></div>
+<p><b>Pawn move.</b> Halfmove clock 7 → 0.<br><code class="fen">4k3/8/8/8/8/4P3/8/R3K3 b - - 0 20</code></p></div><div class="pair"><div class="two"><figure><img src="img/tests/sp_captureclock_a.svg"></figure><span class="to">→</span><figure><img src="img/tests/sp_captureclock_b.svg"></figure></div>
+<p><b>Capture.</b> Halfmove clock 7 → 0.<br><code class="fen">R3k3/8/8/8/8/8/8/4K3 b - - 0 20</code></p></div><div class="pair"><div class="two"><figure><img src="img/tests/sp_fullmove_a.svg"></figure><span class="to">→</span><figure><img src="img/tests/sp_fullmove_b.svg"></figure></div>
+<p><b>Move number.</b> After Black moves, 20 → 21.<br><code class="fen">8/3k4/8/8/8/8/8/R3K3 w - - 1 21</code></p></div></div>
+</div>
+<div class="section pb">
+<h2>5 · Game-end rules</h2>
+<p><code>GetEndGameResult</code> decides whether a game is over and why. The test asks it about each position below and compares with the right answer.</p>
+<div class="boards"><figure><img src="img/tests/end_fools.svg"><figcaption>Fool's mate, White to move: <b>White checkmated</b></figcaption></figure><figure><img src="img/tests/end_backrank.svg"><figcaption>Back-rank mate, Black to move: <b>Black checkmated</b></figcaption></figure><figure><img src="img/tests/end_stalemate.svg"><figcaption>Black to move, no moves, not in check: <b>stalemate</b></figcaption></figure><figure><img src="img/tests/end_start.svg"><figcaption>Start position: <b>ongoing</b></figcaption></figure><figure><img src="img/tests/end_kk.svg"><figcaption>King vs king: <b>insufficient material</b></figcaption></figure><figure><img src="img/tests/end_kbk.svg"><figcaption>King and bishop vs king: <b>insufficient material</b></figcaption></figure><figure><img src="img/tests/end_knk.svg"><figcaption>King and knight vs king: <b>insufficient material</b></figcaption></figure><figure><img src="img/tests/end_krk.svg"><figcaption>King and rook vs king: <b>ongoing</b> (mate is possible)</figcaption></figure><figure><img src="img/tests/end_kpk.svg"><figcaption>King and pawn vs king: <b>ongoing</b></figcaption></figure></div>
+<h3>Rules that depend on the history</h3>
+<div class="boards b3"><figure><img src="img/tests/end_fifty.svg"><figcaption><b>50-move rule.</b> Halfmove clock 99: ongoing. After Ra2 it is 100: <b>draw</b>.</figcaption></figure><figure><img src="img/tests/end_mate100.svg"><figcaption><b>Mate on the 100th half-move.</b> Clock 99, Ra8 is mate. The mate counts: <b>Black checkmated</b>, not a draw (FIDE rule 9.3).</figcaption></figure><figure><img src="img/tests/end_threefold.svg"><figcaption><b>Threefold repetition.</b> Nf3 Nf6 Ng1 Ng8 once: the start position has occurred twice, ongoing. Twice: three times, <b>draw</b>.</figcaption></figure></div>
+<p>A last test plays the knight round trip once, then e3 e6 (pawn moves), then the round trip again. No position has occurred three times since the pawn moves, so it must still be <b>ongoing</b>: positions before a pawn move or capture can never come back.</p>
+<div class="note"><p>The mate-on-the-100th-half-move test found a real bug: the engine called it a 50-move draw. <code>GetEndGameResult</code> now checks for checkmate first when the clock reaches 100.</p></div>
+</div>
+<div class="section">
+<h2>6 · FEN</h2>
+<p>A <b>FEN</b> describes a position in one line of text. <code>Fen.h</code> has <code>FromFen</code> (text to position), <code>ToFen</code> (position to text) and <code>StartPosition()</code>. The UCI engine and the tests read every position this way, so a mistake here would make every other test meaningless.</p>
+<div class="pos"><figure><img src="img/tests/fen_example.svg"><figcaption><code class="fen">r3k2r/8/8/3pP3/8/8/8/R3K2R w Kq d6 13 42</code></figcaption></figure><div>
+<table><tr><th>Field</th><th>In the example</th><th>Checked</th></tr>
+<tr><td>pieces</td><td><code>r3k2r/…/R3K2R</code></td><td>king on e1, black rooks on a8 and h8</td></tr>
+<tr><td>side to move</td><td><code>w</code></td><td>White to move</td></tr>
+<tr><td>castling</td><td><code>Kq</code></td><td>only White kingside and Black queenside</td></tr>
+<tr><td>en passant</td><td><code>d6</code></td><td>square d6 (stored as 44, i.e. +1)</td></tr>
+<tr><td>clocks</td><td><code>13 42</code></td><td>halfmove clock 13, move 42</td></tr>
+</table></div></div>
+<ul>
+<li><b>Round trip.</b> For each of the 7 start positions of the random games, <code>ToFen(FromFen(fen))</code> must give exactly the same text.</li>
+<li><b>Random positions.</b> For about 32,000 positions from 300 random games, <code>FromFen(ToFen(position))</code> must give the same position in every field.</li>
+<li><code>ToFen(StartPosition())</code> must be the standard start FEN.</li>
+</ul>
+</div>
+<div class="section pb">
+<h2>7 · Evaluation symmetry</h2>
+<p>Chess is symmetric: a position with the colours swapped and the board turned upside down is exactly as good for Black as the original was for White. So <code>EvaluateMaterial</code> (which scores from White's side) must give the mirrored position <b>exactly the opposite score</b>. A rank counted from the wrong side (<code>r</code> instead of <code>7 - r</code>), a mask that only works for one colour or a wrong sign all break this, which makes it the most useful test while adding evaluation terms (passed pawns, mobility, king safety).</p>
+<div class="boards" style="grid-template-columns: 1fr 1fr; width: 75%"><figure><img src="img/tests/sym_a.svg"><figcaption>A position, White to move: score <i>s</i></figcaption></figure><figure><img src="img/tests/sym_b.svg"><figcaption>Colours swapped and mirrored, Black to move: score must be <i>−s</i></figcaption></figure></div>
+<ul>
+<li>The test first checks that mirroring the start position gives the start position with Black to move, and that the start position scores 0. Otherwise the test itself could be wrong.</li>
+<li>Then the 7 start positions and about 185,000 positions from 1,000 random games: each must score exactly minus its mirror.</li>
+</ul>
+</div>
+<div class="section pb">
+<h2>8 · Search sanity</h2>
+<p>These positions have one clearly right answer. Each is searched to a fixed depth with an empty transposition table and no remembered killer moves, so the result is always the same for the same code. The checks look at the <b>result</b> of the move ("is it mate?", "is the queen taken?"), not at one exact move, so a legitimate change in the search or the evaluation doesn't break them. If one fails, something really is broken.</p>
+<div class="boards b3"><figure><img src="img/tests/s_mate1w.svg"><figcaption><b>Mate in 1, White</b> (depth 3). Ra8 is the mate; any mating move passes.</figcaption></figure><figure><img src="img/tests/s_mate1b.svg"><figcaption><b>Mate in 1, Black</b> (depth 3). Ra1 mate.</figcaption></figure><figure><img src="img/tests/s_mate2.svg"><figcaption><b>Mate in 2</b> (depth 5). 1.Ra6! bxa6 2.b7#. A brute-force solver, independent of the engine, first checks it really is a mate in 2; after the engine's move every reply must allow mate in 1.</figcaption></figure><figure><img src="img/tests/s_queenw.svg"><figcaption><b>Free queen, White</b> (depth 4). The move must capture the queen.</figcaption></figure><figure><img src="img/tests/s_queenb.svg"><figcaption><b>Free queen, Black</b> (depth 4).</figcaption></figure><figure><img src="img/tests/s_stalemate.svg"><figcaption><b>Stalemate trap</b> (depth 4). Qf7 (red square) would be stalemate; the move must not be stalemate and must be the mate (Qf8, green).</figcaption></figure><figure><img src="img/tests/s_only.svg"><figcaption><b>Only one legal move</b> (depth 4). Kxg2 must be played.</figcaption></figure><figure><img src="img/tests/s_mated.svg"><figcaption><b>No legal moves</b>: White is mated. The search must return no move.</figcaption></figure></div>
+<p>Finally, 231 positions from 60 random games are searched to depth 3: the move returned must always be one of the legal moves.</p>
+<p>The same tests run again inside the transposition-table group with the table switched on (section 9): the table must not change these answers.</p>
+</div>
+<div class="section">
+<h2>9 · Transposition table</h2>
+<p>The transposition table remembers search results by hash. The tests use the start position and the position after e2–e4, and call <code>TTStore</code> and <code>TTProbe</code> directly:</p>
+<table class="wrap"><tr><th>Check</th><th>Expected</th></tr>
+<tr><td>store exact 123 at depth 5, probe at depth 5</td><td>found, value 123, stored best move e2–e4 comes back</td></tr>
+<tr><td>probe at depth 4 (shallower)</td><td>found: a deeper result may be used</td></tr>
+<tr><td>probe at depth 6 (deeper)</td><td>value not used, but the best move is given (for move ordering)</td></tr>
+<tr><td>probe a position never stored</td><td>not found</td></tr>
+<tr><td>lower bound 50, window 0…100</td><td>alpha raised to 50, no cutoff</td></tr>
+<tr><td>lower bound 50, beta 40</td><td>cutoff with 50</td></tr>
+<tr><td>upper bound −20, window −100…100</td><td>beta lowered to −20</td></tr>
+<tr><td>store depth 2 over a depth-5 entry of the same position</td><td>ignored: the deeper result stays</td></tr>
+<tr><td>store depth 7 over it</td><td>replaces it</td></tr>
+<tr><td>table switched off / cleared</td><td>nothing found</td></tr>
+<tr><td>mate scores: every mate distance (0–20 plies) stored at depth 1–20 and read back at depth 1–20</td><td>the same number of plies to mate; normal scores unchanged</td></tr>
+<tr><td>Hash 1 MB</td><td>at most 1 MB, a power-of-two number of entries, empty afterwards (then back to the default size)</td></tr>
+<tr><td>all search sanity tests with the table on</td><td>the same answers as with the table off</td></tr>
+</table>
+<div class="tip"><p><b>Why mate scores need converting:</b> a mate score says how far away the mate is <i>from where it was found</i>. The same position can be reached at another depth, so the table stores "plies to mate from this position" and converts back when it's read. Getting that wrong gives wrong mate distances or missed mates.</p></div>
+</div>
+<div class="section pb">
+<h2>10 · UCI</h2>
+<p>These tests run the engine's real UCI loop (<code>RunUCI</code>) inside the test program: the commands come from a string instead of the keyboard and the answers are captured. That is the same code CompareTest and chess GUIs talk to.</p>
+<table class="wrap"><tr><th>Commands sent</th><th>Expected</th></tr>
+<tr><td><code>uci</code>, <code>isready</code></td><td><code>id name …</code>, <code>uciok</code>, <code>readyok</code></td></tr>
+<tr><td><code>position startpos</code> + <code>go depth 1</code>, no options</td><td>the transposition table is on during the search</td></tr>
+<tr><td><code>setoption name UseTT value false</code> + a search</td><td>the table is off</td></tr>
+<tr><td><code>position startpos moves e2e4 e7e5 g1f3</code> + <code>go depth 3</code></td><td>a legal move for Black in that position (board 1)</td></tr>
+<tr><td><code>position fen</code> Kiwipete <code>moves e1g1</code> + <code>go depth 3</code></td><td>a legal move for Black after White castled (board 2)</td></tr>
+<tr><td><code>position fen 4k3/1P6/… w</code> + <code>go depth 3</code></td><td><code>bestmove b7b8</code> plus the piece letter, e.g. <code>b7b8q</code> (board 3)</td></tr>
+<tr><td>the same with <code>moves b7b8n</code></td><td>the knight is on b8 and the answer is legal there (board 4)</td></tr>
+<tr><td>Fool's mate position + <code>go depth 2</code></td><td><code>bestmove 0000</code> (no legal move)</td></tr>
+<tr><td><code>position startpos moves e2e4</code>, <code>ucinewgame</code>, <code>go depth 2</code></td><td>a legal move in the start position</td></tr>
+<tr><td><code>setoption name Hash value 1</code></td><td><code>info string hash …</code>, table at most 1 MB</td></tr>
+</table>
+<div class="boards"><figure><img src="img/tests/u_startmoves.svg"><figcaption>1 · after e2e4 e7e5 g1f3</figcaption></figure><figure><img src="img/tests/u_kiwicastled.svg"><figcaption>2 · Kiwipete after e1g1</figcaption></figure><figure><img src="img/tests/u_promo.svg"><figcaption>3 · must answer b7b8 + letter</figcaption></figure><figure><img src="img/tests/u_promoN.svg"><figcaption>4 · after b7b8n from the GUI</figcaption></figure></div>
+</div>
+<div class="section">
+<h2>11 · Time management</h2>
+<p>The engine must answer within its time, or it loses games on time in a bench. Each test sends a position and a <code>go</code> with a time limit through the UCI loop and measures how long the answer takes. The margins are generous on purpose: they catch an engine that ignores its time, not one that is 20 ms late on a busy laptop.</p>
+<div class="pos"><figure><img src="img/tests/u_time.svg"><figcaption>Used for all time tests (position 6)</figcaption></figure><div>
+<table class="wrap"><tr><th>Command</th><th>Expected</th></tr>
+<tr><td><code>go movetime 100</code></td><td>a bestmove within 250 ms, after at least 50 ms</td></tr>
+<tr><td><code>go movetime 500</code></td><td>within 650 ms, after at least 250 ms</td></tr>
+<tr><td><code>go wtime 3000 btime 3000</code></td><td>within 1,150 ms: never more than a third of the clock</td></tr>
+<tr><td><code>go wtime 60000 … winc 1000 …</code></td><td>between 0.5 s and 20 s</td></tr>
+<tr><td><code>go wtime 50 btime 50</code></td><td>a move within 200 ms</td></tr>
+<tr><td><code>go infinite</code>, then <code>stop</code></td><td>waits for stop, then answers within 1 s</td></tr>
+<tr><td><code>go depth 2</code></td><td>an answer (no clock involved)</td></tr>
+</table></div></div>
+</div>
+<div class="section pb">
+<h2>12 · Adding a test</h2>
+<h3>A perft position</h3>
+<p>One line in <code>PERFT_CASES</code> (<code>tests/Moves.h</code>): a name, the FEN and the known counts for depth 1, 2, 3…</p>
+<pre>{ "my position", "8/8/8/8/8/8/8/K6k w - - 0 1", { 3, 9, 54 } },</pre>
+<h3>A check in an existing group</h3>
+<p>The groups in <code>State.h</code>, <code>Eval.h</code>, <code>Search.h</code>, <code>TT.h</code> and <code>Uci.h</code> use a small <code>TestLog</code>: <code>log.check(condition, "what was tested")</code> counts the check and prints a FAIL line when the condition is false.</p>
+<pre>// e.g. in RunSpecialMoveTests (tests/State.h): play a move and compare the whole result
+expect("white O-O", after("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1", { "e1g1" }),
+       "r3k2r/8/8/8/8/8/8/R4RK1 b kq - 1 1");</pre>
+<h3>A new group</h3>
+<ol class="steps">
+<li>Write a function <code>bool RunMyTests()</code> in one of the test headers (or a new one in <code>tests/</code>): make a <code>TestLog log;</code>, add checks, end with <code>return log.done("my tests");</code>.</li>
+<li>Add it to the list in <code>tests/main_tests.cpp</code>: <code>{ "my tests", RunMyTests },</code>.</li>
+<li>Build and run <code>ChessFishTests</code>.</li>
+</ol>
+<div class="tip"><p><b>When you find a bug the tests missed:</b> first add a test that fails because of it, then fix the bug and watch the test pass. That bug can then never come back unnoticed.</p></div>
+<h3>The board pictures in this guide</h3>
+<p>The boards are SVG files in <code>docs/src/img/tests/</code>, made by <code>docs/tools/test_boards.py</code> from the positions listed in that script (it needs Python with <code>pip install chess</code>). To show a new position: add a line to the script, run it, and add an <code>&lt;img src="img/tests/name.svg"&gt;</code> to this guide. Then rebuild the PDF with <code>bash docs/build_pdfs.sh Tests</code>.</p>
+</div>
+</body></html>

@@ -9,30 +9,9 @@
 #include "../Board.h"
 #include "../moving/General.h"
 #include "../move_generation/General.h"
-
-// Hardcoded maximum test depth
-static const int max_depth = 6;
-
-// Known perft values for the standard start position, indexed by depth.
-// Entries beyond max_depth are omitted; the lambda fills only up to max_depth.
-static const std::array<uint64_t, max_depth + 1> expected_perft = []() {
-    std::array<uint64_t, max_depth + 1> a{};
-    // depth 0 is 1 by definition
-    if (max_depth >= 0)  a[0]  = 1ULL;
-    if (max_depth >= 1)  a[1]  = 20ULL;
-    if (max_depth >= 2)  a[2]  = 400ULL;
-    if (max_depth >= 3)  a[3]  = 8902ULL;
-    if (max_depth >= 4)  a[4]  = 197281ULL;
-    if (max_depth >= 5)  a[5]  = 4865609ULL;
-    if (max_depth >= 6)  a[6]  = 119060324ULL;
-    if (max_depth >= 7)  a[7]  = 3195901860ULL;
-    if (max_depth >= 8)  a[8]  = 84998978956ULL;
-    if (max_depth >= 9)  a[9]  = 2439530234167ULL;
-    if (max_depth >= 10) a[10] = 69352859712417ULL;
-    if (max_depth >= 11) a[11] = 2097651003696806ULL;
-    if (max_depth >= 12) a[12] = 62854969236701747ULL;
-    return a;
-}();
+#include "../Fen.h"
+#include <chrono>
+#include <iomanip>
 
 // Simple pop-lsb helper
 static inline int PopLsbIndex(uint64_t &bb) {
@@ -53,24 +32,7 @@ static bool RunUniqueRootMovesTest() {
     using std::cout; using std::endl;
     cout << "Running unique-root-moves test (start position)" << endl;
 
-    // Setup starting position (same as in RunGeneralMoveTests)
-    GameState start{};
-    start.bitboards = {};
-    start.bitboards.whitePawns   = 0x000000000000FF00ULL;
-    start.bitboards.whiteKnights = (1ULL<<1) | (1ULL<<6);
-    start.bitboards.whiteBishops = (1ULL<<2) | (1ULL<<5);
-    start.bitboards.whiteRooks   = (1ULL<<0) | (1ULL<<7);
-    start.bitboards.whiteQueens  = (1ULL<<3);
-    start.bitboards.whiteKing    = (1ULL<<4);
-    start.bitboards.blackPawns   = 0x00FF000000000000ULL;
-    start.bitboards.blackKnights = (1ULL<<57) | (1ULL<<62);
-    start.bitboards.blackBishops = (1ULL<<58) | (1ULL<<61);
-    start.bitboards.blackRooks   = (1ULL<<56) | (1ULL<<63);
-    start.bitboards.blackQueens  = (1ULL<<59);
-    start.bitboards.blackKing    = (1ULL<<60);
-    start.whiteToMove = true;
-    start.castlingRights = CASTLE_WHITE_K | CASTLE_WHITE_Q | CASTLE_BLACK_K | CASTLE_BLACK_Q;
-    start.enPassantSquare = 0;
+    const GameState start = StartPosition();
 
     std::vector<std::string> movesOut;
     for (uint8_t sq = 0; sq < 64; ++sq) {
@@ -116,23 +78,92 @@ static bool RunUniqueRootMovesTest() {
     return !dup;
 }
 
-// Perft-style node count (counts leaf nodes at depth)
-static uint64_t Perft(GameState &state, int depth) {
+// Number of legal moves for the side to move, counted from the move bitboards
+// (no move list, no MovePiece). A promotion counts as 4 moves (Q, R, B, N),
+// just like GenerateAllMoves makes 4 entries for it.
+static inline uint64_t CountLegalMoves(const GameState& state) {
+    const Bitboards& bb = state.bitboards;
+    uint64_t own = state.whiteToMove
+        ? (bb.whitePawns | bb.whiteKnights | bb.whiteBishops | bb.whiteRooks | bb.whiteQueens | bb.whiteKing)
+        : (bb.blackPawns | bb.blackKnights | bb.blackBishops | bb.blackRooks | bb.blackQueens | bb.blackKing);
+    const uint64_t pawns = bb.whitePawns | bb.blackPawns;
+    const uint64_t lastRanks = RANK_1 | RANK_8;
+
+    uint64_t n = 0;
+    while (own) {
+        const int sq = __builtin_ctzll(own);
+        own &= own - 1ULL;                      // remove that piece from own
+        const uint64_t m = GenerateMovesForSquare(state, (uint8_t)sq);
+        n += __builtin_popcountll(m);
+        if ((pawns >> sq) & 1ULL)                          // the piece on sq is a pawn
+            n += 3 * __builtin_popcountll(m & lastRanks);  // a promotion is 4 moves (Q, R, B, N): 1 already counted, 3 extra
+    }
+    return n;
+}
+
+// One move list per ply, reused, so perft doesn't allocate at every node
+static std::vector<std::pair<int, int>> g_perftMoves[64];
+
+static uint64_t Perft(GameState& state, int depth, int ply = 0) {
     if (depth == 0) return 1ULL;
-    uint64_t nodes = 0ULL;
-    // Iterate all squares with a piece belonging to side-to-move
-    for (uint8_t sq = 0; sq < 64; ++sq) {
-        uint64_t moves = GenerateMovesForSquare(state, sq);
-        uint64_t m = moves;
-        while (m) {
-            int to = PopLsbIndex(m);
-            if (to < 0) break;
-            GameState s2 = state;
-            MovePiece(s2, sq, to);
-            nodes += Perft(s2, depth - 1);
-        }
+    if (depth == 1) return CountLegalMoves(state);
+    std::vector<std::pair<int, int>>& moves = g_perftMoves[ply];
+    GenerateAllMoves(state, moves);            // fills moves, promotions as 4 moves
+    uint64_t nodes = 0;
+    for (const auto& mv : moves) {
+        GameState s2 = state;
+        MovePiece(s2, mv.first, mv.second);   // from-square, to-square (promotion encoded in it)
+        nodes += Perft(s2, depth - 1, ply + 1);
     }
     return nodes;
+}
+
+// ---- Perft suite: known node counts for positions that test the hard parts of move generation ----
+// Values from the Chess Programming Wiki ("Perft Results"). expected[d - 1] = perft(d).
+// To add a position: add one line. Depths are kept low enough that the whole suite takes a few seconds.
+struct PerftCase { const char *name; const char *fen; std::vector<uint64_t> expected; };
+static const PerftCase PERFT_CASES[] = {
+    { "start position",         "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+      { 20, 400, 8902, 197281, 4865609, 119060324 } },
+    { "Kiwipete (castling, pins, en passant)", "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+      { 48, 2039, 97862, 4085603 } },
+    { "position 3 (en passant, discovered checks)", "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1",
+      { 14, 191, 2812, 43238, 674624, 11030083 } },
+    { "position 4 (promotions, checks)", "r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1",
+      { 6, 264, 9467, 422333, 15833292 } },
+    { "position 4 mirrored (same, black to move)", "r2q1rk1/pP1p2pp/Q4n2/bbp1p3/Np6/1B3NBn/pPPP1PPP/R3K2R b KQ - 0 1",
+      { 6, 264, 9467, 422333, 15833292 } },
+    { "position 5 (promotion with capture)", "rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8",
+      { 44, 1486, 62379, 2103487 } },
+    { "position 6 (quiet middlegame)", "r4rk1/1pp1qppp/p1np1n2/2b1p1B1/2B1P1b1/P1NP1N2/1PP1QPPP/R4RK1 w - - 0 10",
+      { 46, 2079, 89890, 3894594 } },
+};
+
+// Runs perft on every position above at every depth listed, prints OK/FAIL and the time.
+// Returns true if every count matched.
+static bool RunPerftSuite() {
+    using std::cout;
+    cout << "Running perft suite (" << std::size(PERFT_CASES) << " positions)\n";
+    bool ok = true;
+    for (const PerftCase &pc : PERFT_CASES) {
+        cout << "  " << pc.name << "\n";
+        const GameState pos = FromFen(std::string(pc.fen));
+        for (size_t d = 1; d <= pc.expected.size(); ++d) {
+            GameState s = pos;
+            const auto t0 = std::chrono::steady_clock::now();
+            const uint64_t nodes = Perft(s, (int)d);
+            const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            const bool good = nodes == pc.expected[d - 1];
+            if (!good) ok = false;
+            cout << "    depth " << d << ": " << nodes;
+            if (!good) cout << " (expected " << pc.expected[d - 1] << ")";
+            cout << (good ? " [OK]" : " [FAIL]");
+            if (sec >= 0.01) cout << "  " << std::fixed << std::setprecision(2) << sec << " s" << std::defaultfloat;
+            cout << "\n";
+        }
+    }
+    cout << (ok ? "Perft suite passed.\n" : "Perft suite FAILED.\n");
+    return ok;
 }
 
 // Test that applying different move types flips the playing side for both colors
@@ -624,54 +655,13 @@ static bool RunHasAnyLegalMoveTests() {
     return ok;
 }
 
-// Run perft on the standard starting position up to max_depth and compare to known values
-// Returns true if all depths matched expectations
+// Runs every move-generation test: the perft suite, unique root moves, side flips and
+// HasAnyLegalMove. Returns true if all of them passed.
 static bool RunGeneralMoveTests() {
     using std::cout; using std::endl;
-    cout << "Running move-generation tests (max_depth=" << max_depth << ")" << endl;
+    cout << "Running move-generation tests" << endl;
 
-    // Setup standard starting position
-    GameState start{};
-    // Clear bitboards
-    start.bitboards = {};
-
-    // White pieces
-    start.bitboards.whitePawns   = 0x000000000000FF00ULL;
-    start.bitboards.whiteKnights = (1ULL<<1) | (1ULL<<6);
-    start.bitboards.whiteBishops = (1ULL<<2) | (1ULL<<5);
-    start.bitboards.whiteRooks   = (1ULL<<0) | (1ULL<<7);
-    start.bitboards.whiteQueens  = (1ULL<<3);
-    start.bitboards.whiteKing    = (1ULL<<4);
-
-    // Black pieces
-    start.bitboards.blackPawns   = 0x00FF000000000000ULL;
-    start.bitboards.blackKnights = (1ULL<<57) | (1ULL<<62);
-    start.bitboards.blackBishops = (1ULL<<58) | (1ULL<<61);
-    start.bitboards.blackRooks   = (1ULL<<56) | (1ULL<<63);
-    start.bitboards.blackQueens  = (1ULL<<59);
-    start.bitboards.blackKing    = (1ULL<<60);
-
-    start.whiteToMove = true;
-    start.castlingRights = CASTLE_WHITE_K | CASTLE_WHITE_Q | CASTLE_BLACK_K | CASTLE_BLACK_Q;
-    start.enPassantSquare = 0;
-    start.halfmoveClock = 0;
-    start.fullmoveNumber = 1;
-
-    // Use top-level expected_perft array
-
-    bool all_ok = true;
-    for (int d = 1; d <= max_depth; ++d) {
-        cout << "Perft depth " << d << "...\n";
-        GameState s = start;
-        uint64_t nodes = Perft(s, d);
-        cout << "  nodes = " << nodes;
-        if (d <= (int)expected_perft.size()-1 && expected_perft[d] != 0) {
-            cout << ", expected = " << expected_perft[d];
-            if (nodes == expected_perft[d]) cout << " [OK]";
-            else { cout << " [FAIL]"; all_ok = false; }
-        }
-        cout << endl;
-    }
+    bool all_ok = RunPerftSuite();
     // Run unique-root-moves test and fold result into overall status
     bool unique_ok = RunUniqueRootMovesTest();
     if (!unique_ok) all_ok = false;

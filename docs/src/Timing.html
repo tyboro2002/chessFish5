@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>ChessFish5 timing guide</title>
+<link rel="stylesheet" href="guide.css">
+<style>@page { @bottom-left { content: "ChessFish5 timing guide"; } }  /* footer title */
+td.n { text-align: right; font-variant-numeric: tabular-nums; }
+table.wrap td:first-child { white-space: normal; }
+.good { color: #1f7a45; font-weight: 700; } .bad { color: #c0211a; font-weight: 700; } .grey { color: #6b7380; }
+figure img.dark { border: none; border-radius: 5pt; }
+.cover .band code { background: #2a2d33; color: #fff; }
+</style>
+</head><body>
+
+<div class="cover">
+  <div class="band">
+    <div class="kicker">ChessFish5 · Timing</div>
+    <h1>Timing guide</h1>
+    <div class="sub"><b>ChessFishTiming</b> measures how fast move generation, the evaluation and the search are, saves every run, and compares it with earlier runs. The <b>timing viewer</b> (<code>timing/viewer.html</code>) shows the runs as tables and charts, and compares versions of your code side by side. This guide explains both.</div>
+  </div>
+  <div class="shot"><img src="img/tim_header.png"></div>
+  <div class="toc">
+    <div><b>1</b> What is measured</div>
+    <div><b>2</b> Running it</div>
+    <div><b>3</b> Settings</div>
+    <div><b>4</b> How a measurement works</div>
+    <div><b>5</b> Results, folders and the baseline</div>
+    <div><b>6</b> Noise: what you can trust</div>
+    <div><b>7</b> Timing two versions of your code</div>
+    <div><b>8</b> The viewer: loading runs</div>
+    <div><b>9</b> The viewer: Versions</div>
+    <div><b>10</b> The viewer: one folder</div>
+    <div><b>11</b> Adding a measurement</div>
+  </div>
+  <div class="meta">Files: timing/main_timing.cpp · timing/TimingTests.h · timing/settings.hpp · timing/viewer.html · timing/results/ (git-ignored) · CMakeLists.txt. The <code>loop</code> and <code>unrolled</code> folders in the screenshots are made-up example data; the other folders are real runs on PC-TyboV. Written December 2026.</div>
+</div>
+
+<div class="section">
+<h2>1 · What is measured</h2>
+<p>ChessFishTiming has six <b>parts</b>. You can run one or all of them (setting <code>PART</code>).</p>
+<table class="wrap">
+<tr><th>Part</th><th>Measurement</th><th>Unit</th><th>What one unit of work is</th></tr>
+<tr><td rowspan="8"><b>movegen</b></td><td>perft on the 7 test positions (start, Kiwipete, positions 3–6, position 4 mirrored), at the depths of the test suite</td><td>nodes/s</td><td>one counted leaf position. The counts are checked: a wrong count prints a WARNING, because then the move generation is broken.</td></tr>
+<tr><td><code>GenerateAllMoves</code></td><td>calls/s</td><td>all legal moves of one position</td></tr>
+<tr><td><code>CountLegalMoves</code></td><td>calls/s</td><td>the number of legal moves of one position (what perft uses on its last level)</td></tr>
+<tr><td><code>GenerateMovesForSquare</code></td><td>calls/s</td><td>the moves of one piece (every piece of the side to move)</td></tr>
+<tr><td><code>MovePiece</code> (copy + move)</td><td>calls/s</td><td>copy a position and play one legal move in it</td></tr>
+<tr><td><code>IsSquareAttacked</code></td><td>calls/s</td><td>one square (all 64 squares of every position)</td></tr>
+<tr><td><code>IsInCheck</code></td><td>calls/s</td><td>is the side to move in check</td></tr>
+<tr><td><code>HasAnyLegalMove</code></td><td>calls/s</td><td>does the side to move have a legal move</td></tr>
+<tr><td rowspan="6"><b>pieces</b></td><td>pawn moves</td><td>positions/s</td><td rowspan="6"><code>GenerateMovesForSquare</code> for every piece of one type of the side to move (all pawns of a position, all knights, …), legal moves including the pin and check filter. One unit = all pieces of that type in one position, so 1 / speed is the time spent on that piece type per position, and the six rows together show where move generation spends its time.</td></tr>
+<tr><td>knight moves</td><td>positions/s</td></tr>
+<tr><td>bishop moves</td><td>positions/s</td></tr>
+<tr><td>rook moves</td><td>positions/s</td></tr>
+<tr><td>queen moves</td><td>positions/s</td></tr>
+<tr><td>king moves (with castling)</td><td>positions/s</td></tr>
+<tr><td><b>situations</b></td><td>"knight · shortcut", "rook · on a line through own king", "pawn · on 7th rank (promotion)", "king · castling rights", …</td><td>calls/s</td><td><code>GenerateMovesForSquare</code> per piece type and situation: about 20 groups. Shows <b>why</b> a piece is slow: the shortcut (no move checked) against the routes that check every move (on a line through its own king, in check, en passant, the king). Own settings: <code>SITUATIONS_*</code>.</td></tr>
+<tr><td><b>squares</b></td><td>"knight e4", "pawn b2", … (seen from the side to move)</td><td>calls/s</td><td><code>GenerateMovesForSquare</code> per piece type and start square: about 370 groups, shown as heat maps. Shows <b>where</b> a piece is slow. Own, faster settings: <code>SQUARES_*</code>.</td></tr>
+<tr><td><b>eval</b></td><td><code>EvaluateMaterial</code></td><td>evals/s</td><td>one evaluation</td></tr>
+<tr><td rowspan="2"><b>search</b></td><td>search depth 6 (15 positions)</td><td>nodes/s</td><td>one searched node. The 7 test positions plus 8 positions from random games, each searched from a clean start (empty transposition table, no killer moves), with the table on.</td></tr>
+<tr><td>search node count</td><td>nodes</td><td>not a speed: the number of nodes those 15 searches visit. It must stay exactly the same after a pure speed-up (see section 7).</td></tr>
+</table>
+<p>The single functions and the evaluation run on <b>10,000 positions</b> (setting <code>POSITIONS</code>) taken from random games with a fixed seed, so every run uses exactly the same positions: openings, middlegames, endgames, checks and promotions.</p>
+<p>All speeds are <b>work per second: higher is better</b>. A change of +10% means the new run did 10% more work per second.</p>
+
+</div>
+<div class="section">
+<h2>2 · Running it</h2>
+<p>ChessFishTiming is its own CMake target. Always time a <b>Release</b> build: a Debug build is many times slower and says nothing about the real speed (the program prints a NOTE when it isn't Release).</p>
+<ul class="steps">
+<li>In Visual Studio pick <b>ChessFishTiming</b> in the startup item list (configuration <b>WSL-GCC-Release</b>) and press the green ▶. Ctrl+F5 only builds WSL programs on this setup ("ninja: no work to do") without starting them.</li>
+<li>Or in a WSL terminal:
+<pre class="term"><i>$</i> <b>cmake --build out/build/WSL-GCC-Release --target ChessFishTiming</b>
+<i>$</i> <b>./out/build/WSL-GCC-Release/ChessFishTiming</b></pre></li>
+<li>Change what is measured in <code>timing/settings.hpp</code> and rebuild (section 3).</li>
+<li>For several runs in a row (to see the noise, or to give a version 3 runs), set <code>RUNS = 3</code> instead of starting the program three times.</li>
+</ul>
+<p>A run of all parts takes about 31 minutes with the current settings (section 3). Keep the laptop plugged in, close heavy programs and don't use it while it runs: everything else running on the computer slows the measurements down at random (section 6).</p>
+</div>
+
+<div class="section">
+<h3>What it prints</h3>
+<p>For each part: every measurement, its speed, and the change against the <b>baseline</b> and the <b>previous run</b> of the same folder (section 5). A change within the noise is shown as <code>~ (…)</code>: don't read anything into it.</p>
+<pre class="term">warming up for 5 s...
+=== movegen ===  (Release, commit 735c3ca+changes, label "noise2")
+
+                                                       speed     vs baseline     vs previous
+  perft start position, depth 6                 100.05 M nodes/s         -8.3%          -8.3%
+  …
+  GenerateAllMoves                                3.19 M calls/s     ~ (+0.2%)      ~ (+0.2%)
+  IsInCheck                                     117.59 M calls/s        -12.3%         -12.3%
+  HasAnyLegalMove                                12.73 M calls/s     ~ (+7.7%)      ~ (+7.7%)
+
+  baseline: 2026-12-23_214147_movegen.csv ("noise2"), commit 735c3ca+changes
+  saved: timing/results/noise2/2026-12-23_214320_movegen.csv  (checksum …, 63.2 s)</pre>
+<p>The <b>pieces</b> part also prints where the time goes, with the time per position and per single piece:</p>
+<pre class="term">  where the time goes (per position, all pieces of a type together):
+    pawn moves       115.0 ns per position   36.3%  (3.85 per position, 29.9 ns each)
+    knight moves      31.5 ns per position    9.9%  (0.97 per position, 32.6 ns each)
+    bishop moves      32.7 ns per position   10.3%  (0.94 per position, 34.8 ns each)
+    rook moves        57.4 ns per position   18.1%  (1.27 per position, 45.0 ns each)
+    queen moves       18.6 ns per position    5.9%  (0.43 per position, 43.7 ns each)
+    king moves        62.1 ns per position   19.6%  (1.00 per position, 62.1 ns each)</pre>
+<p class="grey" style="font-size:8.8pt">Example output (shortened). The numbers are the real second run in <code>noise2</code>; the time on the last line is an example.</p>
+<p>Lines that start with <b>NOTE</b> warn about an unfair comparison: a different build, a different computer, or a different checksum (the code now computes something else, not only faster or slower).</p>
+
+</div>
+<div class="section pb">
+<h2>3 · Settings</h2>
+<p>All settings are in <code>timing/settings.hpp</code>, so in Visual Studio you only change a value and press ▶. A command-line argument always wins over the file.</p>
+<table class="wrap">
+<tr><th>Setting</th><th>Now</th><th>Command line</th><th>What it does</th></tr>
+<tr><td><code>PART</code></td><td>"all"</td><td><code>movegen</code> / <code>pieces</code> / <code>eval</code> / <code>search</code> / <code>all</code></td><td>which part to measure. <code>all</code> = every part: about 31 minutes with the current settings; <code>pieces</code> alone about 4, <code>situations</code> about 3, <code>squares</code> about 14.</td></tr>
+<tr><td><code>LABEL</code></td><td>"base"</td><td><code>--label NAME</code></td><td>the folder the run is saved in: <code>timing/results/NAME/</code>. "" = <code>timing/results/</code> itself. One folder = one version or one situation (section 5).</td></tr>
+<tr><td><code>SET_BASELINE</code></td><td>false</td><td><code>--baseline</code></td><td>make this run the folder's new baseline. Set it back to false afterwards, or every run becomes the baseline.</td></tr>
+<tr><td><code>BASELINE_FROM_RUN</code></td><td>""</td><td><code>--baseline-from RUN</code></td><td>make an earlier run the baseline without measuring: the start of its file name, e.g. "2026-12-23_1954"</td></tr>
+<tr><td><code>RUNS</code></td><td>1</td><td><code>--runs N</code></td><td>how many complete runs in a row, each saved as its own run (as if you started the program again). With more than 1, it ends with how far the runs lie apart per part: the noise right now.</td></tr>
+<tr><td><code>REPEATS</code></td><td>15</td><td><code>--repeats N</code></td><td>how often each measurement is repeated; the median is used</td></tr>
+<tr><td><code>WARMUP_SECONDS</code></td><td>5.0</td><td></td><td>warm-up once at the start of a run (section 4). 0 = none.</td></tr>
+<tr><td><code>POSITIONS</code></td><td>10000</td><td></td><td>number of positions for the single functions and the evaluation</td></tr>
+<tr><td><code>SECONDS_PER_MEASUREMENT</code></td><td>2.5</td><td></td><td>roughly how long one repeat of one measurement takes. Longer = steadier, but slower.</td></tr>
+<tr><td><code>SEARCH_DEPTH</code></td><td>6</td><td></td><td>search depth of the search part</td></tr>
+<tr><td><code>SITUATIONS_REPEATS</code>, <code>SITUATIONS_SECONDS</code></td><td>9, 1.0</td><td></td><td>repeats and seconds per measurement for the situations part (about 3 minutes)</td></tr>
+<tr><td><code>SQUARES_REPEATS</code>, <code>SQUARES_SECONDS</code></td><td>7, 0.3</td><td></td><td>the same for the squares part: 7 × 0.3 s about 14 minutes, 5 × 0.2 s about 7, 3 × 0.1 s about 2.5 (a rough first look)</td></tr>
+<tr><td><code>SQUARES_POSITIONS</code></td><td>40000</td><td></td><td>positions for the squares part, so rare squares still get enough calls; squares with fewer than 30 calls are left out</td></tr>
+<tr><td><code>NOISE_PERCENT</code></td><td>8.0</td><td></td><td>a change smaller than this is shown as noise. 8 fits the noise measured on PC-TyboV (section 6). The viewer has the same setting.</td></tr>
+</table>
+<div class="tip"><p>Changing <code>POSITIONS</code>, <code>SEARCH_DEPTH</code> or the perft depths changes what is measured: runs before and after the change can't be compared. Start a new label (folder) when you change them.</p></div>
+</div>
+
+<div class="section">
+<h2>4 · How a measurement works</h2>
+<p>A computer never runs the same code at exactly the same speed twice. Each measurement is therefore built to give a steady number:</p>
+<ol class="steps">
+<li><b>Warm-up for the whole run</b> (<code>WARMUP_SECONDS</code>, 5 s). Move generation and the evaluation run and the time is thrown away. A laptop starts slow and clocks up when it gets busy; without warm-up, the first measurements of a run are slower than the rest.</li>
+<li><b>One batch for the checksum.</b> A batch is one pass over the work (e.g. GenerateAllMoves on all 10,000 positions). What the functions return (move counts, perft counts, evaluations, hashes) goes into the run's <b>checksum</b>. That batch isn't timed.</li>
+<li><b>Warm-up for this measurement</b> (1/5 of <code>SECONDS_PER_MEASUREMENT</code>). The batch runs repeatedly and the time is thrown away, so the caches hold this function's data and code. These batches also tell how many batches fit in one measurement.</li>
+<li><b>Timed repeats</b> (<code>REPEATS</code>, 5). Each repeat runs that many batches and measures the time. The results go into a <code>volatile</code> variable, so the compiler can't skip the work.</li>
+<li><b>Median and spread.</b> The middle repeat (median) is the result; a single slow repeat (the computer did something else) doesn't change it. The <b>spread</b> is the width of the middle half of the repeats (25th to 75th percentile) as a % of the median: how much the repeats differed. One disturbed repeat out of 15 barely changes it. A big spread means the measurement was disturbed more than once. (Files with the repeats saved get this spread recomputed when loaded; before December 24 it was fastest − slowest.)</li>
+</ol>
+<p>Speed = batches × work per batch / seconds, so it doesn't depend on how many batches fitted in.</p>
+<h3>The checksum and the node count</h3>
+<p>The checksum is the same in every run of the same code, however fast or slow the computer was. It tells whether a change only made the code <b>faster</b> or also made it <b>compute something else</b>. Unrolling a loop, for example, must leave the checksum exactly the same; if it changes, the new code returns different moves or counts, which is a bug (run ChessFishTests).</p>
+<p>The search has its own check: the <b>node count</b>. Every batch searches the same 15 positions from a clean start, so the count is always the same for the same code. A pure speed-up keeps it; a change to the search or evaluation (pruning, move order, a new evaluation term) changes it, and then nodes per second can't be compared fairly: the search does different work.</p>
+<div class="tip"><p><b>Bench version.</b> Every results file starts with <code># bench,1</code>: the version of the benchmark itself. Checksums are only compared between runs with the same bench version. Runs from before that line existed (<code>battery</code>, <code>noise</code>, <code>noise2</code>) show "not comparable", because their checksum was computed differently, not because the engine changed.</p></div>
+</div>
+
+<div class="section">
+<h2>5 · Results, folders and the baseline</h2>
+<p>Every run saves one file per part in <code>timing/results/&lt;LABEL&gt;/</code>, named by date and time: <code>2026-12-23_214320_movegen.csv</code>. The folder is git-ignored. A file has a few header lines and one line per measurement:</p>
+<pre># bench,1
+# part,movegen
+# label,noise3
+# commit,735c3ca+changes        ← "+changes": uncommitted changes when it ran
+# host,PC-TyboV
+# build,Release
+# checksum,10697765751827170701
+name,unit,median,spread_pct,repeats
+"GenerateAllMoves",calls/s,3191925.52,4.55,3150210.4;3191925.5;3212003.1;3088221.7;3229870.2</pre>
+<h3>Folders (labels)</h3>
+<p>The <code>LABEL</code> decides the folder. Within a folder, runs are compared with each other; between folders, only in the viewer's Versions section. Use one folder for each <b>situation</b> (<code>battery</code> for runs on battery) or each <b>version</b> of your code (<code>loop</code>, <code>unrolled</code>).</p>
+<h3>The baseline</h3>
+<p>Each folder has a <b>baseline</b> per part: the run everything later is compared with. It is the file named in <code>baseline_movegen.txt</code> (and <code>_eval</code>, <code>_search</code>) in the folder.</p>
+<ul>
+<li>The first run in a folder becomes the baseline automatically.</li>
+<li><code>SET_BASELINE = true</code> (or <code>--baseline</code>) makes the new run the baseline.</li>
+<li><code>BASELINE_FROM_RUN</code> (or <code>--baseline-from</code>) points the baseline at an earlier run.</li>
+</ul>
+<p>Every run is compared with two runs: <b>vs baseline</b> (the total change since the reference point) and <b>vs previous</b> (the change since the last run). With runs A (baseline), B and C, C is compared with A <i>and</i> with B: if B was slower and C fixed it, "vs previous" shows the gain of C, "vs baseline" shows whether you're back where you started.</p>
+</div>
+
+<div class="section">
+<h2>6 · Noise: what you can trust</h2>
+<p>Two runs of exactly the same code never give exactly the same numbers. To find out how big that difference is on this laptop, the same code was run twice in a row, plugged in, three times with improving methods:</p>
+<table>
+<tr><th>Folder</th><th>Method</th><th>Run 2 vs run 1</th></tr>
+<tr><td><code>noise</code></td><td>no warm-up</td><td>run 1 was disturbed (spread 20–40%); run 2 was 8–29% faster, Kiwipete perft +46%</td></tr>
+<tr><td><code>noise2</code></td><td>2 s warm-up</td><td>most functions within ±3%; IsInCheck −12%, perft −8% to +7%, search +14.5%; the evaluation had a spread of 21% within each run</td></tr>
+<tr><td><code>base</code></td><td>5 s warm-up, warm-up per measurement, 15 repeats × 2.5 s, other programs closed; 7 runs</td><td>most measurements within about ±1% of the median of the 7 runs; the first run (right after closing programs) up to +12% on four functions; IsInCheck about ±5%</td></tr>
+</table>
+<p>In all of them, the checksums and the node count (1,345,897) were identical: the engine did exactly the same work; only the speed of the laptop differed.</p>
+<p>So the conditions matter most. With the laptop as normal (<code>noise2</code>), a single change smaller than about 8% can be chance; with other programs closed and longer measurements (<code>base</code>), about 2–3%, and less with the median of several runs. Rules of thumb:</p>
+<ul>
+<li><b>Trust a change only when it is bigger than the noise</b> (the program and the viewer mark smaller ones with <code>~</code>), and when the spread of both runs is small.</li>
+<li><b>Look at many measurements together.</b> An optimisation of move generation should speed up all perft positions and GenerateAllMoves together. One function +9% and the rest unchanged is probably noise.</li>
+<li><b>Repeat.</b> Several runs per version, with the median per version, are much steadier than one run (the viewer's Versions section does this).</li>
+<li><b>Measure versions alternately</b>: old, new, old, new. When the laptop has a slow phase (updates, heat, battery saving), it then hits both versions instead of just one.</li>
+<li><b>Same conditions</b>: plugged in, same power mode, nothing else running, Release build.</li>
+</ul>
+<div class="note"><p>A gain of 2–5% is real and worth having in a chess engine, but this laptop can't show it with one run. For small changes, do several alternating runs per version and compare the medians, or check with games (CompareTest) whether the engine gets stronger.</p></div>
+</div>
+
+<div class="section pb">
+<h2>7 · Timing two versions of your code</h2>
+<p>Example: you want to know whether an unrolled loop in the move generation is faster than the plain loop.</p>
+<ol class="steps">
+<li><b>Old version:</b> set <code>LABEL = "loop"</code>, rebuild, run. The run goes to <code>timing/results/loop/</code>.</li>
+<li><b>New version:</b> change the code, set <code>LABEL = "unrolled"</code>, rebuild, run. It goes to <code>timing/results/unrolled/</code>.</li>
+<li><b>Repeat alternately:</b> back to the loop code with <code>LABEL = "loop"</code>, run; unrolled again, run. Two or three runs per version. Git helps here: commit each version, or keep them on two branches, and switch between them.</li>
+<li><b>Run ChessFishTests</b> on the new version: a faster version that computes something else is a bug, not a speed-up.</li>
+<li><b>Open the viewer</b>, add the folder <code>timing/results</code>, and look at <b>Versions</b> with reference <code>loop</code> (section 9).</li>
+</ol>
+<p>The new version is really faster when:</p>
+<ul>
+<li>the change is bigger than the noise (no <code>~</code>), for the measurements the change should affect;</li>
+<li>in <b>Runs per version</b>, the dots of the two versions don't overlap;</li>
+<li>the <b>checksum</b> is the same as the reference (no warning in the Versions section), and for the search the <b>node count</b> is the same.</li>
+</ul>
+<p>For more than two versions, add a folder per version (<code>loop</code>, <code>unrolled</code>, <code>unrolled2</code>…): the Versions section gets one column per folder.</p>
+</div>
+
+<div class="section pb">
+<h2>8 · The viewer: loading runs</h2>
+<p>Open <code>timing/viewer.html</code> in a browser (double-click it). It needs no server and no internet; everything stays on your computer.</p>
+<ul>
+<li><b>Add folder…</b>: pick <code>timing/results</code>. Every run in it and in its label folders is loaded, with the baselines. After new runs, add the folder again: only the new runs are added.</li>
+<li><b>Add files…</b> or drop files on the page: single result files. Use Add folder to get the baselines too.</li>
+<li><b>Clear all</b>: forget the loaded runs in this browser. Your files stay where they are.</li>
+</ul>
+<p>The browser remembers the loaded runs and your choices (folder, part, reference, noise), so the next time the page opens as you left it.</p>
+<figure><img class="dark" src="img/tim_header.png"><figcaption><b>The header.</b> Runs loaded, and for the selected folder: the perft speed (geometric mean over the perft positions) and the search speed of the newest run against the folder's baseline, and whether the search node count is the same as the baseline's.</figcaption></figure>
+<p>Below the header are four parts, from overview to detail:</p>
+<table class="wrap">
+<tr><th>Section</th><th>Compares</th><th>Use it for</th></tr>
+<tr><td><b>Versions</b></td><td>folders against each other</td><td>"is version B faster than version A?" Appears once two folders have runs of the selected part.</td></tr>
+<tr><td><b>Comparison</b></td><td>two runs, A and B</td><td>one run against the baseline or any other run, measurement by measurement</td></tr>
+<tr><td><b>Over time / All measurements</b></td><td>all runs of one folder</td><td>the history of one folder: is it getting faster, did something get slower?</td></tr>
+<tr><td><b>Runs</b></td><td>the runs of one folder</td><td>commit, build, computer, checksum and node count of every run</td></tr>
+</table>
+<div class="tip"><p>Almost everything has a <b>tooltip</b>: hover a value, a column title, a bar or a point to see the exact numbers and what they mean. Measurements, points and column titles can be clicked.</p></div>
+</div>
+
+<div class="section pb">
+<h2>9 · The viewer: Versions</h2>
+<p>This section treats every folder as one version and compares them side by side, for the part selected below it (movegen, eval or search).</p>
+<figure><img class="dark" src="img/tim_ver_table.png" style="width:80%"><figcaption><b>The versions table.</b> One row per measurement, one column per folder. The reference column (<b>ref</b>) shows its speed in bold; every other column shows its speed with the change against the reference in brackets: <span class="good">green</span> faster, <span class="bad">red</span> slower, grey with <code>~</code> within the noise. Example data.</figcaption></figure>
+<ul>
+<li><b>Reference</b>: the version the others are compared with, usually the old code.</li>
+<li><b>Runs per folder</b>: <b>Median of all runs</b> (default) uses the median over every run of the folder, so one slow or fast run doesn't decide; <b>Newest run</b> uses only the last run of each folder.</li>
+<li><b>Noise</b>: a change counts as noise when it is smaller than the Noise % setting (8, in the Comparison controls), or than the spread of either version. The spread of a version is the bigger of: the spread between its runs (the middle half of its run values with 4 or more runs, fastest − slowest with fewer), and the typical spread of the repeats within its runs.</li>
+<li><b>Click a measurement</b> to show it in the charts below; <b>click a column title</b> to open that folder in the sections further down.</li>
+</ul>
+<figure><img class="dark" src="img/tim_ver_tip.png" style="width:55%"><figcaption><b>Tooltip on a cell:</b> the value, how many runs it comes from and their range, the spread, and the change against the reference. A column title's tooltip shows the folder's runs, commits, computer and build.</figcaption></figure>
+<h3>Warnings</h3>
+<p>Below the table, a yellow box warns when the comparison isn't fair:</p>
+<ul>
+<li>the folders were measured on <b>different computers</b> or with <b>different builds</b>;</li>
+<li>a version's <b>checksum differs</b> from the reference's (same bench version only): that version returns different results, not only a different speed. For a pure speed-up, run ChessFishTests.</li>
+</ul>
+</div>
+
+<div class="section pb">
+<h3>The version charts</h3>
+<figure><img class="dark" src="img/tim_ver_charts.png"><figcaption><b>Left: average change per version.</b> One bar per version: the geometric mean of the change over every speed measurement of this part. The thin line runs from the lowest to the highest single change; the grey band is the noise. A faded bar is within the noise. <b>Right: runs per version</b> for the selected measurement (here GenerateAllMoves). Each dot is one run, with a vertical line through the spread of its repeats; the thick bar is the value used in the table.</figcaption></figure>
+<p>The average change is the quick verdict ("unrolled is about 6% faster over all of move generation"). The runs chart shows how sure that is: in the example, the dots of <code>loop</code> and <code>unrolled</code> for GenerateAllMoves are clearly apart, so +11.8% is real. When the dots of two versions overlap, they can't be told apart yet: do more runs.</p>
+<p>In the example, the average of +5.9% is faded: smaller than the noise of 8%. Some measurements (GenerateAllMoves, CountLegalMoves, two perft positions) are clearly faster, but taken together the gain is too small for this laptop to confirm. Exactly the situation where more alternating runs help.</p>
+<figure><img class="dark" src="img/tim_ver_all.png"><figcaption><b>Every measurement vs the reference.</b> One coloured bar per version for every measurement, with the noise band in grey; faded bars are within the noise. It shows where an optimisation helped and where it cost speed. Click a measurement to select it. Each version has the same colour in all three charts.</figcaption></figure>
+</div>
+
+<div class="section pb">
+<h2>10 · The viewer: one folder</h2>
+<p>The controls above the Comparison choose the <b>folder</b> (with its number of runs), the <b>part</b>, runs <b>A</b> and <b>B</b>, and the <b>Noise %</b>.</p>
+<h3>Comparison</h3>
+<figure><img class="dark" src="img/tim_cmp.png"><figcaption><b>Run B against run A</b>, here the two real runs of <code>noise2</code>: the same code twice. Most changes are within the noise (~); the start position perft (−8.3%) and IsInCheck (−12.3%) are just outside it, by chance. That's why the noise is set to 8%, and why one run isn't enough to judge a small change.</figcaption></figure>
+<ul>
+<li><b>A</b> is the baseline of the folder by default, <b>B</b> the newest run. Both lists also hold the runs of other folders (grouped by folder), to compare single runs of two versions directly.</li>
+<li>The bar shows the change; the grey band around 0 is the noise for that row (Noise %, or the spread of A or B if bigger).</li>
+<li>A row's tooltip shows both values, their spreads and the change. Click a row to show that measurement in the Over time chart.</li>
+<li>For the search, the node count shows <b>same</b> or <b>DIFFERENT</b>; different means the search changed and nodes/s can't be compared fairly.</li>
+</ul>
+</div>
+
+<div class="section pb">
+<h3>Where the time goes (pieces part)</h3>
+<figure><img class="dark" src="img/tim_pieces.png"><figcaption><b>Share of move generation time per piece type</b>, for run B (red) and run A (blue). Right: the time per position and per single piece. The longest bar is where a speed-up pays off most; a piece type that is slow per piece but rare (here the queen) matters less than a fast one that is everywhere (the pawns). Hover a bar for the change from A to B. Example from a test computer, not PC-TyboV.</figcaption></figure>
+<h3>Situations and squares</h3>
+<figure><img class="dark" src="img/tim_situations.png"><figcaption><b>situations part:</b> nanoseconds per call for each piece type and situation, B as the thick bar and A as the thin one. Grey: the shortcut; blue: on a line through its own king (every move checked); yellow: other situations. Test-server data from a quick run.</figcaption></figure>
+<figure><img class="dark" src="img/tim_squares.png" style="width:85%"><figcaption><b>squares part:</b> one heat map per piece type, seen from the side to move (bottom row = own back rank). Dark = slow. The button switches to <b>change B vs A</b> per square: green faster, red slower, grey within the noise. Test-server data from a quick run.</figcaption></figure>
+<h3>Over time</h3>
+<figure><img class="dark" src="img/tim_time.png"><figcaption><b>One measurement over all runs of the folder</b> (here GenerateAllMoves in the example folder <code>loop</code>), oldest left. The vertical line through a point is the spread of its repeats; the green line is the baseline; A and B are marked. Click a point to make it B, shift-click to make it A.</figcaption></figure>
+<h3>All measurements vs the baseline</h3>
+<figure><img class="dark" src="img/tim_all.png"><figcaption><b>Every measurement of the part as a % of the baseline</b> (0% = as fast as the baseline), one line per measurement. The selected measurement is drawn bold. Lines that move together show the whole computer was faster or slower in that run; one line moving alone shows a change in that function.</figcaption></figure>
+<h3>Runs</h3>
+<figure><img class="dark" src="img/tim_runs.png"><figcaption><b>The runs of the folder</b> (here <code>noise</code>, search part): time, commit, build, computer, the node count (search) and whether the checksum matches the baseline's. <b>uncommitted</b>: the code had changes that weren't committed, so the commit alone doesn't say which code ran. The A and B buttons pick the run for the comparison. "not comparable": a run from before the bench version was recorded.</figcaption></figure>
+</div>
+
+<div class="section">
+<h2>11 · Adding a measurement</h2>
+<p>A new measurement is one <code>Measure</code> call in the right part of <code>timing/TimingTests.h</code>: a name, a unit, how much work one batch is, and the batch itself, which returns a number that goes into the checksum.</p>
+<pre>// in PartMovegen, after the other functions: one batch = the function on every position
+run.results.push_back(Measure("MyNewFunction", "calls/s", P, [&amp;] {
+    uint64_t c = 0;
+    for (const auto &amp;p : positions) c += MyNewFunction(p);   // use the result, or the compiler drops the call
+    return c; }, cs, repeats));</pre>
+<ul>
+<li><b>Return what the function computes</b>: it feeds the checksum and stops the compiler from optimising the call away.</li>
+<li>Keep the batch <b>deterministic</b>: the same positions and the same work every time.</li>
+<li>Adding a measurement changes the checksum of the part: raise <code>BENCH_VERSION</code> at the top of <code>TimingTests.h</code>, so older runs are shown as not comparable instead of as different results.</li>
+<li>Older runs don't have the new row; the viewer shows "–" for them.</li>
+</ul>
+</div>
+
+</body></html>

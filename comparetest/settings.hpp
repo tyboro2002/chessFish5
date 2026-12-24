@@ -43,10 +43,11 @@ struct Version {
 // With 3 or more versions the end of the run also shows a ranking: one Elo per version from all
 // matches together (comparetest/viewer.html shows it too).
 enum class Mode { Gauntlet, RoundRobin };
-inline constexpr Mode MODE = Mode::RoundRobin;
+inline constexpr Mode MODE = Mode::Gauntlet;
 
 //   { name, ref, label, options }   - label and options are optional: { "v7", "v7" } works too
 inline const std::vector<Version> VERSIONS = {
+    { "v8", "v8", "PVS + LMR" },
     { "pp", "passed_pawn_bonus", "Passed pawn bonus" },   // in a gauntlet: the one that plays all the others
     { "v7", "v7", "Speed: fast legality check" },
     { "v6", "v6", "PeSTO evaluation" },
@@ -87,13 +88,13 @@ inline const std::vector<TimeControl> TIME_CONTROLS = {
 // "Passed" means the first version of the match was shown to be better (see SPRT below), so
 // this needs USE_SPRT = true; without it every match is played again.
 enum class Continue { All, NotFailed, Passed };
-inline constexpr Continue CONTINUE_WITH = Continue::All;
+inline constexpr Continue CONTINUE_WITH = Continue::Passed;
 
 // --- Games ----------------------------------------------------------------------------------
 // Maximum number of games per match (use an even number: every opening is played twice,
 // once with each colour). Rough precision (95%):  200 games ~ +-40 Elo,  800 games ~ +-20 Elo.
 // A time control can set its own maximum (see TIME_CONTROLS above).
-inline constexpr int GAMES = 400;
+inline constexpr int GAMES = 100; //400;
 
 // Games played at the same time. Each game uses 2 engine processes, but only one thinks at a
 // time, so this can be about the number of CPU cores. More than that makes timed games weaker
@@ -114,7 +115,7 @@ inline constexpr bool VERBOSE = true;
 // Small improvements (+5 to +20 Elo) can need 1000+ games to be certain.
 inline constexpr bool USE_SPRT = true;
 inline constexpr double SPRT_ELO0 = 0.0;
-inline constexpr double SPRT_ELO1 = 10.0;
+inline constexpr double SPRT_ELO1 = 30.0; //10.0;
 inline constexpr double SPRT_ALPHA = 0.05; // chance to call an equal version "better"
 inline constexpr double SPRT_BETA = 0.05;  // chance to miss a real improvement of ELO1
 
@@ -122,7 +123,7 @@ inline constexpr double SPRT_BETA = 0.05;  // chance to miss a real improvement 
 // Subfolder of comparetest/results for this bench. Use a new name to keep a bench separate
 // (e.g. "2026-12-22 pp vs old versions"), or the same name to continue and add to an earlier one.
 // "" = the results folder itself. Load that folder's files into viewer.html to see the bench.
-inline const std::string RUN_FOLDER = "general_compares";
+inline const std::string RUN_FOLDER = "v8 compare bench"; //"general_compares";
 
 // Every game is written to
 //   comparetest/results/<RUN_FOLDER>/<time control>/<name>@<commit>-vs-<name>@<commit>_games.txt

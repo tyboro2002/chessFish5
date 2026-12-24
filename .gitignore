@@ -12,3 +12,6 @@ versions/
 comparetest/results
 
 docs/pdf/
+
+# timing benchmark results (each run, per computer)
+timing/results/

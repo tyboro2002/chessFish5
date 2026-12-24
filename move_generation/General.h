@@ -138,7 +138,6 @@ inline uint64_t GenerateMovesForSquare(const GameState &state, uint8_t sq) {
         const uint64_t eKing = movingIsWhite ? b.blackKing : b.whiteKing;
 
         // ---- test each remaining move on bitboards only (no copy, no MovePiece) ----
-        constexpr uint64_t FILE_A_ = 0x0101010101010101ULL, FILE_H_ = 0x8080808080808080ULL;
         uint64_t out = (uint64_t)0;
         for (uint64_t m = moves; m; m &= m - 1) {
             const int to = __builtin_ctzll(m);
@@ -156,8 +155,8 @@ inline uint64_t GenerateMovesForSquare(const GameState &state, uint8_t sq) {
 
             // ---- the squares from which an enemy pawn would attack square k ----
             const uint64_t pawnFrom = movingIsWhite
-                ? (((kMask << 7) & ~FILE_H_) | ((kMask << 9) & ~FILE_A_))     // black pawns attack downwards
-                : (((kMask >> 7) & ~FILE_A_) | ((kMask >> 9) & ~FILE_H_));    // white pawns attack upwards
+                ? (((kMask << 7) & ~FILE_H) | ((kMask << 9) & ~FILE_A))     // black pawns attack downwards
+                : (((kMask >> 7) & ~FILE_A) | ((kMask >> 9) & ~FILE_H));    // white pawns attack upwards
 
             const bool attacked =
                 (KnightAttacks((uint8_t)k) & eKnights & alive)
@@ -508,7 +507,12 @@ inline bool IsThreefoldRepetition(const GameState &state) {
 
 inline EndGameResult GetEndGameResult(const GameState &state) {
     // Fifty-move rule draw
-    if (state.halfmoveClock >= 100) return EndGameResult::FiftyMoveRule; // treat as draw
+    // (but a checkmate given on that 100th half-move still counts as a win: FIDE 9.3)
+    if (state.halfmoveClock >= 100) {
+        if (!HasAnyLegalMove(state) && IsInCheck(state, state.whiteToMove))
+            return state.whiteToMove ? EndGameResult::WhiteCheckmated : EndGameResult::BlackCheckmated;
+        return EndGameResult::FiftyMoveRule; // treat as draw
+    }
     
     // 3-fold repetition draw
     if (IsThreefoldRepetition(state)) return EndGameResult::ThreefoldRepetition;

@@ -8,6 +8,8 @@ One PDF guide per part of the project. The PDFs are made from editable sources i
 | `pdf/EloTest.pdf` | `src/EloTest.html` | ChessFishEloTest and `elotest/viewer.html` |
 | `pdf/CompareTest.pdf` | `src/CompareTest.html` | ChessFishCompareTest and `comparetest/viewer.html` |
 | `pdf/UCIEngine.pdf` | `src/UCIEngine.html` | ChessFish5UCI: using it (part 1) and how it is built (part 2) |
+| `pdf/Tests.pdf` | `src/Tests.html` | ChessFishTests: every test group and every position it uses |
+| `pdf/Timing.pdf` | `src/Timing.html` | ChessFishTiming, its settings and noise, timing versions, and `timing/viewer.html` |
 
 ## Changing a guide
 
@@ -69,3 +71,12 @@ Screenshots look sharpest when taken with the browser zoomed to about 150%.
 3. Replace the content and run `bash docs/build_pdfs.sh`: it makes `docs/pdf/Board.pdf` too.
 
 `src/fonts/` holds the fonts (Inter, DejaVu Sans Mono; both free licences), so the PDFs look the same on any PC.
+
+## Board pictures (Tests guide)
+
+The chess boards in `src/Tests.html` are SVG files in `src/img/tests/`, made by `tools/test_boards.py`
+from the positions listed in that script. It needs Python with python-chess (`pip install chess`):
+
+```bash
+python3 docs/tools/test_boards.py    # rewrites docs/src/img/tests/*.svg
+```

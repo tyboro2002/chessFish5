@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include "BoardConstants.h"   // FILE_A..H, RANK_1..8, SQ_A1..SQ_H8
 #include <cstring>
 #include <vector>
 #include <unordered_map>
