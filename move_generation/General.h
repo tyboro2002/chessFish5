@@ -92,50 +92,109 @@ inline bool IsInCheck(const GameState &state, bool white) {
     );
 }
 
-// Inspect the piece on `sq` in `state` and return its possible moves
-// Only knights are implemented; other piece fields will be zero.
+// ---- Facts about a position that every piece needs: computed once per position ----
+// GenerateAllMoves, CountLegalMoves and HasAnyLegalMove make one MoveGenContext and pass it to
+// GenerateMovesForSquare for every piece, instead of recomputing all of it per piece.
+struct MoveGenContext {
+    bool white;                  // side to move
+    uint64_t whiteOcc, blackOcc, occ, ownOcc;
+    int kingSq;                  // own king, -1 if there is none
+    bool inCheck;                // own king attacked now
+    uint64_t pinned;             // own pieces that stand between our king and an enemy rook/bishop/queen
+    uint64_t eKnights, eDiag, eOrth, ePawns, eKing;   // enemy pieces, for the per-move check
+};
+
+inline MoveGenContext MakeMoveGenContext(const GameState& state) {
+    const Bitboards& bb = state.bitboards;
+    MoveGenContext c;
+    c.white = state.whiteToMove;
+    c.whiteOcc = bb.whitePawns | bb.whiteKnights | bb.whiteBishops | bb.whiteRooks | bb.whiteQueens | bb.whiteKing;
+    c.blackOcc = bb.blackPawns | bb.blackKnights | bb.blackBishops | bb.blackRooks | bb.blackQueens | bb.blackKing;
+    c.occ = c.whiteOcc | c.blackOcc;
+
+    uint64_t ownKing;
+    if (c.white) {
+        // White to move: Black is the enemy
+        c.ownOcc = c.whiteOcc;
+        ownKing = bb.whiteKing;
+        c.eKnights = bb.blackKnights;
+        c.eDiag = bb.blackBishops | bb.blackQueens;
+        c.eOrth = bb.blackRooks | bb.blackQueens;
+        c.ePawns = bb.blackPawns;
+        c.eKing = bb.blackKing;
+    }
+    else {
+        // Black to move: White is the enemy
+        c.ownOcc = c.blackOcc;
+        ownKing = bb.blackKing;
+        c.eKnights = bb.whiteKnights;
+        c.eDiag = bb.whiteBishops | bb.whiteQueens;
+        c.eOrth = bb.whiteRooks | bb.whiteQueens;
+        c.ePawns = bb.whitePawns;
+        c.eKing = bb.whiteKing;
+    }
+
+    c.kingSq = ownKing ? __builtin_ctzll(ownKing) : -1;
+    c.inCheck = c.kingSq >= 0 && IsSquareAttacked(state, (uint8_t)c.kingSq, !c.white);
+    c.pinned = 0;
+    // Only needed when not in check: in check, every move is checked separately anyway
+    if (c.kingSq >= 0 && !c.inCheck) {
+        const uint8_t k = (uint8_t)c.kingSq;
+
+        // a) enemy sliders that could pin: rooks/queens on the king's file or rank, bishops/queens
+        //    on its diagonals, looking along an EMPTY board (so straight through all pieces)
+        uint64_t snipers = (rook_moves_magic(k, 0) & c.eOrth) | (bishop_moves_magic(k, 0) & c.eDiag);
+
+        while (snipers) {
+            const int s = __builtin_ctzll(snipers); // the square of the lowest sniper
+            snipers &= snipers - 1;   // remove that sniper from the set
+
+            // c) is it on the same file or rank as the king (straight), or on a diagonal?
+            const bool straight = (s & 7) == (k & 7) || (s >> 3) == (k >> 3);
+
+            // d) the squares strictly between king and sniper
+            const uint64_t between = straight ? rook_moves_magic(k, 1ULL << s) & rook_moves_magic((uint8_t)s, 1ULL << k) : bishop_moves_magic(k, 1ULL << s) & bishop_moves_magic((uint8_t)s, 1ULL << k);
+
+            // e) the pieces standing on those squares (any colour)
+            const uint64_t blockers = c.occ & between;
+
+            // f) exactly one blocker, and it is ours: pinned
+            if (blockers && !(blockers & (blockers - 1)) && (blockers & c.ownOcc)) c.pinned |= blockers;
+        }
+    }
+    return c;
+}
+
+// Inspect the piece on `sq` in `state` and return its legal moves, using the facts about the
+// position in `c` (made once per position by MakeMoveGenContext).
 // Return a single bitboard of legal destination squares for the piece on `sq`.
-// Knights are implemented; other pieces return 0.
-inline uint64_t GenerateMovesForSquare(const GameState &state, uint8_t sq) {
+// Returns 0 for an empty square or a piece of the side not to move.
+// A piece that is not pinned, while not in check (and no en passant), needs no per-move check:
+// all its moves are legal. Only the king, pinned pieces, positions in check and en passant
+// test every move separately.
+inline uint64_t GenerateMovesForSquare(const GameState& state, uint8_t sq, const MoveGenContext& c) {
     if ((unsigned)sq >= 64u) return 0ULL;
     uint64_t mask = 1ULL << sq;
-    const Bitboards &bb = state.bitboards;
-
-    // Combine same-side occupancy so we filter out captures of own pieces
-    uint64_t whiteOcc = bb.whitePawns | bb.whiteKnights | bb.whiteBishops | bb.whiteRooks | bb.whiteQueens | bb.whiteKing;
-    uint64_t blackOcc = bb.blackPawns | bb.blackKnights | bb.blackBishops | bb.blackRooks | bb.blackQueens | bb.blackKing;
+    const Bitboards& bb = state.bitboards;
 
     // Helper: simulate each candidate move and remove those that leave our king in check
-    auto FilterMovesNotLeavingKingInCheck = [&](const GameState &st, int fromSq, uint64_t moves) -> uint64_t {
+    auto FilterMovesNotLeavingKingInCheck = [&](const GameState& st, int fromSq, uint64_t moves) -> uint64_t {
         if (moves == 0) return (uint64_t)0;
 
-        const bool movingIsWhite = st.whiteToMove;
-        const uint64_t ownKing = movingIsWhite ? st.bitboards.whiteKing : st.bitboards.blackKing;
-        if (!ownKing) return moves;  // no king: nothing to check
-        const int kingSq = __builtin_ctzll(ownKing);
+        if (c.kingSq < 0) return moves;  // no king: nothing to check
+        const int kingSq = c.kingSq;     // our king (from the context)
         const uint64_t fromMask = 1ULL << fromSq;
         const bool isKing = (fromSq == kingSq);                 // the moving piece is our king
-        const bool isPawn = ((movingIsWhite ? st.bitboards.whitePawns : st.bitboards.blackPawns) & fromMask) != 0;   // the moving piece is one of our pawns
+        const bool isPawn = ((c.white ? st.bitboards.whitePawns : st.bitboards.blackPawns) & fromMask) != 0;   // the moving piece is one of our pawns
 
         // ---- shortcut ----
-        // A move can only expose our king if: the king moves, the piece stands on a line through our
-        // king (it may be pinned), we are in check now, or it is en passant. Otherwise all moves are legal.
-        const uint64_t kingLines = rook_moves_magic((uint8_t)kingSq, 0) | bishop_moves_magic((uint8_t)kingSq, 0);
-        const bool inCheckNow = IsSquareAttacked(st, (uint8_t)kingSq, !movingIsWhite);   // is our king attacked by the other side right now?
+        // A move can only expose our king if: the king moves, the piece is pinned, we are in check
+        // now, or it is en passant. Otherwise all moves are legal.
         if (!isKing                                   // not the king itself
-            && !(kingLines & fromMask)                 // not on a line through our king (so it cannot be pinned)
-            && !inCheckNow                             // we are not in check
+            && !(c.pinned & fromMask)                  // not pinned (see MakeMoveGenContext)
+            && !c.inCheck                              // we are not in check
             && !(isPawn && st.enPassantSquare))        // not a pawn while en passant is possible
             return moves;                              // then every move of this piece is legal
-
-        // ---- the pieces that could attack our king, and the current occupancy ----
-        const Bitboards& b = st.bitboards;
-        const uint64_t occ = whiteOcc | blackOcc;                    // all pieces now (from GenerateMovesForSquare)
-        const uint64_t eKnights = movingIsWhite ? b.blackKnights : b.whiteKnights;
-        const uint64_t eDiag = movingIsWhite ? (b.blackBishops | b.blackQueens) : (b.whiteBishops | b.whiteQueens);
-        const uint64_t eOrth = movingIsWhite ? (b.blackRooks | b.blackQueens) : (b.whiteRooks | b.whiteQueens);
-        const uint64_t ePawns = movingIsWhite ? b.blackPawns : b.whitePawns;
-        const uint64_t eKing = movingIsWhite ? b.blackKing : b.whiteKing;
 
         // ---- test each remaining move on bitboards only (no copy, no MovePiece) ----
         uint64_t out = (uint64_t)0;
@@ -145,137 +204,131 @@ inline uint64_t GenerateMovesForSquare(const GameState &state, uint8_t sq) {
 
             // the square of a piece we capture: normally 'to', but en passant takes the pawn behind 'to'
             uint64_t capMask = toMask;
-            if (isPawn && ((fromSq ^ to) & 7) != 0 && !(occ & toMask))   // a pawn moving diagonally onto an empty square: en passant
-                capMask = 1ULL << (movingIsWhite ? to - 8 : to + 8);    // the captured pawn stands behind 'to'
+            if (isPawn && ((fromSq ^ to) & 7) != 0 && !(c.occ & toMask))   // a pawn moving diagonally onto an empty square: en passant
+                capMask = 1ULL << (c.white ? to - 8 : to + 8);    // the captured pawn stands behind 'to'
 
-            const uint64_t occAfter = (occ & ~fromMask & ~capMask) | toMask;   // occupancy after the move
+            const uint64_t occAfter = (c.occ & ~fromMask & ~capMask) | toMask;   // occupancy after the move
             const uint64_t alive = ~capMask;                       // a captured enemy piece attacks nothing anymore
             const int k = isKing ? to : kingSq;                      // where our king stands after the move
             const uint64_t kMask = 1ULL << k;
 
             // ---- the squares from which an enemy pawn would attack square k ----
-            const uint64_t pawnFrom = movingIsWhite
+            const uint64_t pawnFrom = c.white
                 ? (((kMask << 7) & ~FILE_H) | ((kMask << 9) & ~FILE_A))     // black pawns attack downwards
                 : (((kMask >> 7) & ~FILE_A) | ((kMask >> 9) & ~FILE_H));    // white pawns attack upwards
 
             const bool attacked =
-                (KnightAttacks((uint8_t)k) & eKnights & alive)
-                || (bishop_moves_magic((uint8_t)k, occAfter) & eDiag & alive)
-                || (rook_moves_magic((uint8_t)k, occAfter) & eOrth & alive)
-                || (pawnFrom & ePawns & alive)
-                || (KingAttacks((uint8_t)k) & eKing);
+                (KnightAttacks((uint8_t)k) & c.eKnights & alive)
+                || (bishop_moves_magic((uint8_t)k, occAfter) & c.eDiag & alive)
+                || (rook_moves_magic((uint8_t)k, occAfter) & c.eOrth & alive)
+                || (pawnFrom & c.ePawns & alive)
+                || (KingAttacks((uint8_t)k) & c.eKing);
             if (!attacked) out |= toMask;
         }
         return out;
-    };
+        };
 
     bool movingIsWhite = state.whiteToMove;
     if (movingIsWhite) {
         if (bb.whitePawns & mask) {
             uint64_t pm = PawnMoves(state, sq);
-            // don't capture own pieces
-            uint64_t whiteOcc = bb.whitePawns | bb.whiteKnights | bb.whiteBishops | bb.whiteRooks | bb.whiteQueens | bb.whiteKing;
-            pm &= ~whiteOcc;
+            pm &= ~c.whiteOcc; // don't capture white pieces
             return FilterMovesNotLeavingKingInCheck(state, sq, pm);
         }
 
         if (bb.whiteKnights & mask) {
             uint64_t att = KnightAttacks(sq);
-            att &= ~whiteOcc; // don't capture white pieces
+            att &= ~c.whiteOcc; // don't capture white pieces
             return FilterMovesNotLeavingKingInCheck(state, sq, att);
         }
 
         if (bb.whiteBishops & mask) {
-            uint64_t att = bishop_moves_magic(sq, whiteOcc | blackOcc);
-            att &= ~whiteOcc; // don't capture white pieces
+            uint64_t att = bishop_moves_magic(sq, c.whiteOcc | c.blackOcc);
+            att &= ~c.whiteOcc; // don't capture white pieces
             return FilterMovesNotLeavingKingInCheck(state, sq, att);
         }
 
         if (bb.whiteRooks & mask) {
-            uint64_t att = rook_moves_magic(sq, whiteOcc | blackOcc);
-            att &= ~whiteOcc; // don't capture white pieces
+            uint64_t att = rook_moves_magic(sq, c.whiteOcc | c.blackOcc);
+            att &= ~c.whiteOcc; // don't capture white pieces
             return FilterMovesNotLeavingKingInCheck(state, sq, att);
         }
 
         if (bb.whiteQueens & mask) {
-            uint64_t att = bishop_moves_magic(sq, whiteOcc | blackOcc) | rook_moves_magic(sq, whiteOcc | blackOcc);
-            att &= ~whiteOcc; // don't capture white pieces
+            uint64_t att = bishop_moves_magic(sq, c.whiteOcc | c.blackOcc) | rook_moves_magic(sq, c.whiteOcc | c.blackOcc);
+            att &= ~c.whiteOcc; // don't capture white pieces
             return FilterMovesNotLeavingKingInCheck(state, sq, att);
         }
 
         if (bb.whiteKing & mask) {
-            uint64_t att = KingAttacks(sq) & ~whiteOcc; // don't capture white pieces
+            uint64_t att = KingAttacks(sq) & ~c.whiteOcc; // don't capture white pieces
             // Castling: only from e1 (sq 4)
             if (sq == 4) {
-                uint64_t occ = whiteOcc | blackOcc;
-                bool inCheck = IsSquareAttacked(state, 4, /*byWhite=*/false);
                 // Kingside (e1->g1): f1(5), g1(6) empty and not attacked
-                if ((state.castlingRights & CASTLE_WHITE_K) && !inCheck) {
-                    bool pathEmpty = ( (occ & ((1ULL<<5) | (1ULL<<6))) == 0ULL );
+                if ((state.castlingRights & CASTLE_WHITE_K) && !c.inCheck) {
+                    bool pathEmpty = ((c.occ & ((1ULL << 5) | (1ULL << 6))) == 0ULL);
                     if (pathEmpty && !IsSquareAttacked(state, 5, false) && !IsSquareAttacked(state, 6, false)) {
-                        att |= (1ULL<<6);
+                        att |= (1ULL << 6);
                     }
                 }
                 // Queenside (e1->c1): d1(3), c1(2), b1(1) empty; d1 and c1 not attacked
-                if ((state.castlingRights & CASTLE_WHITE_Q) && !inCheck) {
-                    bool pathEmpty = ( (occ & ((1ULL<<3) | (1ULL<<2) | (1ULL<<1))) == 0ULL );
+                if ((state.castlingRights & CASTLE_WHITE_Q) && !c.inCheck) {
+                    bool pathEmpty = ((c.occ & ((1ULL << 3) | (1ULL << 2) | (1ULL << 1))) == 0ULL);
                     if (pathEmpty && !IsSquareAttacked(state, 3, false) && !IsSquareAttacked(state, 2, false)) {
-                        att |= (1ULL<<2);
+                        att |= (1ULL << 2);
                     }
                 }
             }
             return FilterMovesNotLeavingKingInCheck(state, sq, att);
         }
-    } else {
+    }
+    else {
         if (bb.blackPawns & mask) {
             uint64_t pm = PawnMoves(state, sq);
-            uint64_t blackOcc = bb.blackPawns | bb.blackKnights | bb.blackBishops | bb.blackRooks | bb.blackQueens | bb.blackKing;
-            pm &= ~blackOcc;
+            pm &= ~c.blackOcc; // don't capture black pieces
             return FilterMovesNotLeavingKingInCheck(state, sq, pm);
         }
 
         if (bb.blackKnights & mask) {
             uint64_t att = KnightAttacks(sq);
-            att &= ~blackOcc; // don't capture black pieces
+            att &= ~c.blackOcc; // don't capture black pieces
             return FilterMovesNotLeavingKingInCheck(state, sq, att);
         }
 
         if (bb.blackBishops & mask) {
-            uint64_t att = bishop_moves_magic(sq, whiteOcc | blackOcc);
-            att &= ~blackOcc; // don't capture black pieces
+            uint64_t att = bishop_moves_magic(sq, c.whiteOcc | c.blackOcc);
+            att &= ~c.blackOcc; // don't capture black pieces
             return FilterMovesNotLeavingKingInCheck(state, sq, att);
         }
 
         if (bb.blackRooks & mask) {
-            uint64_t att = rook_moves_magic(sq, whiteOcc | blackOcc);
-            att &= ~blackOcc; // don't capture black pieces
+            uint64_t att = rook_moves_magic(sq, c.whiteOcc | c.blackOcc);
+            att &= ~c.blackOcc; // don't capture black pieces
             return FilterMovesNotLeavingKingInCheck(state, sq, att);
         }
 
         if (bb.blackQueens & mask) {
-            uint64_t att = bishop_moves_magic(sq, whiteOcc | blackOcc) | rook_moves_magic(sq, whiteOcc | blackOcc);
-            att &= ~blackOcc; // don't capture black pieces
+            uint64_t att = bishop_moves_magic(sq, c.whiteOcc | c.blackOcc) | rook_moves_magic(sq, c.whiteOcc | c.blackOcc);
+            att &= ~c.blackOcc; // don't capture black pieces
             return FilterMovesNotLeavingKingInCheck(state, sq, att);
         }
 
         if (bb.blackKing & mask) {
-            uint64_t att = KingAttacks(sq) & ~blackOcc; // don't capture black pieces
+            uint64_t att = KingAttacks(sq) & ~c.blackOcc; // don't capture black pieces
             // Castling: only from e8 (sq 60)
             if (sq == 60) {
-                uint64_t occ = whiteOcc | blackOcc;
-                bool inCheck = IsSquareAttacked(state, 60, /*byWhite=*/true);
                 // Kingside (e8->g8): f8(61), g8(62) empty and not attacked
-                if ((state.castlingRights & CASTLE_BLACK_K) && !inCheck) {
-                    bool pathEmpty = ( (occ & ((1ULL<<61) | (1ULL<<62))) == 0ULL );
+                if ((state.castlingRights & CASTLE_BLACK_K) && !c.inCheck) {
+                    bool pathEmpty = ((c.occ & ((1ULL << 61) | (1ULL << 62))) == 0ULL);
                     if (pathEmpty && !IsSquareAttacked(state, 61, true) && !IsSquareAttacked(state, 62, true)) {
-                        att |= (1ULL<<62);
+                        att |= (1ULL << 62);
                     }
                 }
                 // Queenside (e8->c8): d8(59), c8(58), b8(57) empty; d8 and c8 not attacked
-                if ((state.castlingRights & CASTLE_BLACK_Q) && !inCheck) {
-                    bool pathEmpty = ( (occ & ((1ULL<<59) | (1ULL<<58) | (1ULL<<57))) == 0ULL );
+                if ((state.castlingRights & CASTLE_BLACK_Q) && !c.inCheck) {
+                    bool pathEmpty = ((c.occ & ((1ULL << 59) | (1ULL << 58) | (1ULL << 57))) == 0ULL);
                     if (pathEmpty && !IsSquareAttacked(state, 59, true) && !IsSquareAttacked(state, 58, true)) {
-                        att |= (1ULL<<58);
+                        att |= (1ULL << 58);
                     }
                 }
             }
@@ -287,21 +340,28 @@ inline uint64_t GenerateMovesForSquare(const GameState &state, uint8_t sq) {
     return 0ULL;
 }
 
+// The same for one square on its own: makes the context itself, then calls the version above.
+// Use the version with a MoveGenContext when you generate moves for several pieces of one
+// position (GenerateAllMoves, CountLegalMoves, HasAnyLegalMove): then the context is made once.
+inline uint64_t GenerateMovesForSquare(const GameState &state, uint8_t sq) {
+    if ((unsigned)sq >= 64u) return 0ULL;
+    return GenerateMovesForSquare(state, sq, MakeMoveGenContext(state));
+}
+
 
 // Generate every legal move for the side to move as (from, encodedTo) pairs.
 // Pawn moves to the last rank are expanded into 4 moves: queen, rook, bishop and knight
 // promotion (see EncodePromotion in moving/General.h).
 inline void GenerateAllMoves(const GameState &state, std::vector<std::pair<int,int>> &out) {
     out.clear();
+    const MoveGenContext ctx = MakeMoveGenContext(state);   // once per position
     const Bitboards &bb = state.bitboards;
-    uint64_t own = state.whiteToMove
-        ? (bb.whitePawns | bb.whiteKnights | bb.whiteBishops | bb.whiteRooks | bb.whiteQueens | bb.whiteKing)
-        : (bb.blackPawns | bb.blackKnights | bb.blackBishops | bb.blackRooks | bb.blackQueens | bb.blackKing);
+    uint64_t own = ctx.ownOcc;                               // our pieces (from the context)
     uint64_t pawns = bb.whitePawns | bb.blackPawns;
     while (own) {
         int sq = __builtin_ctzll(own);
         own &= own - 1ULL;
-        uint64_t m = GenerateMovesForSquare(state, (uint8_t)sq);
+        uint64_t m = GenerateMovesForSquare(state, (uint8_t)sq, ctx);
         bool isPawn = (pawns >> sq) & 1ULL;
         while (m) {
             int to = __builtin_ctzll(m);
@@ -322,134 +382,60 @@ inline std::vector<std::pair<int,int>> GenerateAllMoves(const GameState &state) 
     return out;
 }
 
-// Return true if the side to move has at least one legal move
-inline bool HasAnyLegalMove(const GameState &state) {
-	const Bitboards &bb = state.bitboards;
-	bool movingIsWhite = state.whiteToMove;
+// Only the moves the quiescence search looks at: captures (en passant too), every promotion that
+// captures, and queen promotions. Same order as GenerateAllMoves, just without the other moves.
+inline void GenerateCapturesAndPromotions(const GameState& state, std::vector<std::pair<int, int>>& out) {
+    out.clear();
+    const Bitboards& bb = state.bitboards;
+    const MoveGenContext ctx = MakeMoveGenContext(state);
+    const uint64_t enemy = ctx.occ & ~ctx.ownOcc;   // all pieces minus ours = theirs
+    const uint64_t ownPawns = ctx.white ? bb.whitePawns : bb.blackPawns;
+    const uint64_t lastRanks = RANK_1 | RANK_8;
+    const uint64_t epSquare = state.enPassantSquare ? 1ULL << (state.enPassantSquare - 1) : 0ULL;
 
-	// Precompute occupancy masks once
-	uint64_t whiteOcc = bb.whitePawns | bb.whiteKnights | bb.whiteBishops | bb.whiteRooks | bb.whiteQueens | bb.whiteKing;
-	uint64_t blackOcc = bb.blackPawns | bb.blackKnights | bb.blackBishops | bb.blackRooks | bb.blackQueens | bb.blackKing;
-	uint64_t allOcc = whiteOcc | blackOcc;
+    uint64_t own = ctx.ownOcc;
+    while (own) {
+        const int sq = __builtin_ctzll(own);
+        own &= own - 1ULL;
+        const bool isPawn = (ownPawns >> sq) & 1ULL;
+        uint64_t m = GenerateMovesForSquare(state, (uint8_t)sq, ctx);
 
-	// Derive own piece masks for side-to-move
-	uint64_t ownOcc = movingIsWhite ? whiteOcc : blackOcc;
-	uint64_t ownPawns = movingIsWhite ? bb.whitePawns : bb.blackPawns;
-	uint64_t ownKnights = movingIsWhite ? bb.whiteKnights : bb.blackKnights;
-	uint64_t ownBishops = movingIsWhite ? bb.whiteBishops : bb.blackBishops;
-	uint64_t ownRooks = movingIsWhite ? bb.whiteRooks : bb.blackRooks;
-	uint64_t ownQueens = movingIsWhite ? bb.whiteQueens : bb.blackQueens;
-	uint64_t ownKing = movingIsWhite ? bb.whiteKing : bb.blackKing;
+        // keep only the moves quiescence searches
+        m &= isPawn ? (enemy | lastRanks | epSquare) : enemy;
 
-	auto checkMovesForPiece = [&](int fromSq, uint64_t moves)->bool {
-		// remove friendly captures (pseudo-legal)
-		moves &= ~ownOcc;
-		if (moves == 0) return false;
-		uint64_t m = moves;
-		while (m) {
-			int to = __builtin_ctzll(m);
-			m &= m - 1ULL;
-			GameState s2 = state;
-			MovePiece(s2, fromSq, to);
-			uint64_t kbb = movingIsWhite ? s2.bitboards.whiteKing : s2.bitboards.blackKing;
-			if (!kbb) continue;
-			int kingSq = __builtin_ctzll(kbb);
-			if (!IsSquareAttacked(s2, kingSq, !movingIsWhite)) return true;
-		}
-		return false;
-	};
+        while (m) {
+            const int to = __builtin_ctzll(m);
+            m &= m - 1ULL;
+            if (isPawn && (to >= 56 || to <= 7)) {
+                if ((sq ^ to) & 7) {
+                    for (int p = 0; p < 4; ++p) out.emplace_back(sq, EncodePromotion(to, p));   // capture: all four
+                }
+                else {
+                    out.emplace_back(sq, EncodePromotion(to, 0));                            // straight on: queen only
+                }
+            }
+            else {
+                out.emplace_back(sq, to);
+            }
+        }
+    }
+}
 
-	// Pawns
-	{
-		uint64_t m = ownPawns;
-		while (m) {
-			uint8_t sq = __builtin_ctzll(m);
-			m &= m - 1ULL;
-			uint64_t pm = PawnMoves(state, sq);
-			if (checkMovesForPiece(sq, pm)) return true;
-		}
-	}
-
-	// Knights
-	{
-		uint64_t m = ownKnights;
-		while (m) {
-			uint8_t sq = __builtin_ctzll(m);
-			m &= m - 1ULL;
-			uint64_t att = KnightAttacks(sq);
-			if (checkMovesForPiece(sq, att)) return true;
-		}
-	}
-
-	// Bishops
-	{
-		uint64_t m = ownBishops;
-		while (m) {
-			uint8_t sq = __builtin_ctzll(m);
-			m &= m - 1ULL;
-			uint64_t att = bishop_moves_magic(sq, allOcc);
-			if (checkMovesForPiece(sq, att)) return true;
-		}
-	}
-
-	// Rooks
-	{
-		uint64_t m = ownRooks;
-		while (m) {
-			uint8_t sq = __builtin_ctzll(m);
-			m &= m - 1ULL;
-			uint64_t att = rook_moves_magic(sq, allOcc);
-			if (checkMovesForPiece(sq, att)) return true;
-		}
-	}
-
-	// Queens
-	{
-		uint64_t m = ownQueens;
-		while (m) {
-			uint8_t sq = __builtin_ctzll(m);
-			m &= m - 1ULL;
-			uint64_t att = bishop_moves_magic(sq, allOcc) | rook_moves_magic(sq, allOcc);
-			if (checkMovesForPiece(sq, att)) return true;
-		}
-	}
-
-	// King (include castling)
-	{
-		uint64_t m = ownKing;
-		while (m) {
-			uint8_t sq = __builtin_ctzll(m);
-			m &= m - 1ULL;
-			uint64_t att = KingAttacks(sq) & ~ownOcc;
-			// Castling: white e1 (4) and black e8 (60)
-			if (movingIsWhite && sq == 4) {
-				uint64_t occ = allOcc;
-				bool inCheck = IsSquareAttacked(state, 4, false);
-				if ((state.castlingRights & CASTLE_WHITE_K) && !inCheck) {
-					if ((occ & ((1ULL<<5) | (1ULL<<6))) == 0ULL && !IsSquareAttacked(state,5,false) && !IsSquareAttacked(state,6,false))
-						att |= (1ULL<<6);
-				}
-				if ((state.castlingRights & CASTLE_WHITE_Q) && !inCheck) {
-					if ((occ & ((1ULL<<3) | (1ULL<<2) | (1ULL<<1))) == 0ULL && !IsSquareAttacked(state,3,false) && !IsSquareAttacked(state,2,false))
-						att |= (1ULL<<2);
-				}
-			} else if (!movingIsWhite && sq == 60) {
-				uint64_t occ = allOcc;
-				bool inCheck = IsSquareAttacked(state, 60, true);
-				if ((state.castlingRights & CASTLE_BLACK_K) && !inCheck) {
-					if ((occ & ((1ULL<<61) | (1ULL<<62))) == 0ULL && !IsSquareAttacked(state,61,true) && !IsSquareAttacked(state,62,true))
-						att |= (1ULL<<62);
-				}
-				if ((state.castlingRights & CASTLE_BLACK_Q) && !inCheck) {
-					if ((occ & ((1ULL<<59) | (1ULL<<58) | (1ULL<<57))) == 0ULL && !IsSquareAttacked(state,59,true) && !IsSquareAttacked(state,58,true))
-						att |= (1ULL<<58);
-				}
-			}
-			if (checkMovesForPiece(sq, att)) return true;
-		}
-	}
-
-	return false;
+// Return true if the side to move has at least one legal move: stops at the first piece that
+// has one. Not in check: the other pieces first (usually no per-move check needed), the king last.
+inline bool HasAnyLegalMove(const GameState& state) {
+    const MoveGenContext ctx = MakeMoveGenContext(state);
+    const uint64_t king = ctx.kingSq >= 0 ? (1ULL << ctx.kingSq) : 0ULL;
+    // in check the king is the most likely to have a move: try it first
+    if (ctx.inCheck && GenerateMovesForSquare(state, (uint8_t)ctx.kingSq, ctx)) return true;
+    uint64_t own = ctx.ownOcc & ~king;   // all our pieces except the king
+    while (own) {
+        const int sq = __builtin_ctzll(own);
+        own &= own - 1ULL;
+        if (GenerateMovesForSquare(state, (uint8_t)sq, ctx)) return true;
+    }
+    // not in check: the king last
+    return !ctx.inCheck && king && GenerateMovesForSquare(state, (uint8_t)ctx.kingSq, ctx);
 }
 
 // Heuristic check for insufficient material draws. Conservative: returns true for

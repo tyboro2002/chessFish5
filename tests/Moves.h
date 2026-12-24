@@ -83,9 +83,8 @@ static bool RunUniqueRootMovesTest() {
 // just like GenerateAllMoves makes 4 entries for it.
 static inline uint64_t CountLegalMoves(const GameState& state) {
     const Bitboards& bb = state.bitboards;
-    uint64_t own = state.whiteToMove
-        ? (bb.whitePawns | bb.whiteKnights | bb.whiteBishops | bb.whiteRooks | bb.whiteQueens | bb.whiteKing)
-        : (bb.blackPawns | bb.blackKnights | bb.blackBishops | bb.blackRooks | bb.blackQueens | bb.blackKing);
+    const MoveGenContext ctx = MakeMoveGenContext(state);   // once per position
+    uint64_t own = ctx.ownOcc;                               // our pieces (from the context)
     const uint64_t pawns = bb.whitePawns | bb.blackPawns;
     const uint64_t lastRanks = RANK_1 | RANK_8;
 
@@ -93,7 +92,7 @@ static inline uint64_t CountLegalMoves(const GameState& state) {
     while (own) {
         const int sq = __builtin_ctzll(own);
         own &= own - 1ULL;                      // remove that piece from own
-        const uint64_t m = GenerateMovesForSquare(state, (uint8_t)sq);
+        const uint64_t m = GenerateMovesForSquare(state, (uint8_t)sq, ctx);
         n += __builtin_popcountll(m);
         if ((pawns >> sq) & 1ULL)                          // the piece on sq is a pawn
             n += 3 * __builtin_popcountll(m & lastRanks);  // a promotion is 4 moves (Q, R, B, N): 1 already counted, 3 extra

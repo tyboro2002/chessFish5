@@ -106,8 +106,11 @@ static int Quiescence(const GameState &st, int alpha, int beta, int qply = 0) {
     const bool white = st.whiteToMove;
     const bool inCheck = IsInCheck(st, white);
 
-    std::vector<std::pair<int,int>> moves = GenerateAllMoves(st);
-    if (moves.empty()) return NoMovesScore(st, 0);
+    // In check (first plies): every move. Otherwise only the moves searched below: captures and
+    // promotions. With none of those, the side might still have quiet moves: only then check that.
+    std::vector<std::pair<int, int>> moves;
+    if (inCheck && qply < 8) GenerateAllMoves(st, moves); else GenerateCapturesAndPromotions(st, moves);
+    if (moves.empty() && ((inCheck && qply < 8) || !HasAnyLegalMove(st))) return NoMovesScore(st, 0);
 
     int best;
     if (inCheck && qply < 8) {
