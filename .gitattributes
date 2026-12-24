@@ -1,2 +1,6 @@
+# Text files: Git stores them with LF and treats CRLF and LF in your folder as the same,
+# so Visual Studio (CRLF) and Git in WSL (LF) agree on what changed
+* text=auto
+
 # Shell scripts must keep Linux line endings, or bash in WSL cannot run them
 *.sh text eol=lf
