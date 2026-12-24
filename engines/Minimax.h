@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <cstdlib>   // std::abs
+#include <deque>
 #include <limits>
 #include <utility>
 #include <vector>
@@ -97,6 +98,31 @@ static inline void OrderMoves(const GameState &st, int depth, std::vector<std::p
     }
 }
 
+// ---- Move lists without allocating ----
+// Every search node needs a move list. A new std::vector per node costs a malloc and a free (and
+// more when it grows). Instead, each depth of the recursion reuses its own list: a stack of
+// vectors that only grows the first time a depth is reached.
+struct MoveListStack {
+    std::deque<std::vector<std::pair<int, int>>> lists;   // a deque: adding a list never moves the others
+    size_t top = 0;                                       // how many are in use right now
+};
+static MoveListStack g_moveLists;
+
+// Takes the next list for as long as this node runs, and gives it back automatically at the end
+// of the node (the destructor runs at every return, also the early ones).
+struct ScopedMoveList {
+    std::vector<std::pair<int, int>>& list;
+    ScopedMoveList() : list(Take()) {}
+    ~ScopedMoveList() { --g_moveLists.top; }
+    static std::vector<std::pair<int, int>>& Take() {
+        if (g_moveLists.top == g_moveLists.lists.size()) {   // first time at this depth: make a list
+            g_moveLists.lists.emplace_back();
+            g_moveLists.lists.back().reserve(256);           // room for any position (max 218 moves)
+        }
+        return g_moveLists.lists[g_moveLists.top++];
+    }
+};
+
 // ---- Quiescence search ----
 // At the depth limit, keep searching captures and promotions until the position is quiet.
 // The side to move may "stand pat" (decline all captures) unless it is in check; in check
@@ -108,7 +134,8 @@ static int Quiescence(const GameState &st, int alpha, int beta, int qply = 0) {
 
     // In check (first plies): every move. Otherwise only the moves searched below: captures and
     // promotions. With none of those, the side might still have quiet moves: only then check that.
-    std::vector<std::pair<int, int>> moves;
+    ScopedMoveList ml;                                   // this node's list (reused, no malloc)
+    std::vector<std::pair<int, int>>& moves = ml.list;
     if (inCheck && qply < 8) GenerateAllMoves(st, moves); else GenerateCapturesAndPromotions(st, moves);
     if (moves.empty() && ((inCheck && qply < 8) || !HasAnyLegalMove(st))) return NoMovesScore(st, 0);
 
@@ -204,7 +231,9 @@ static int Minimax(const GameState& st, int depth, int alpha, int beta, bool all
         }
     }
 
-    std::vector<std::pair<int,int>> moves = GenerateAllMoves(st);
+    ScopedMoveList ml;                                   // this node's list (reused, no malloc)
+    std::vector<std::pair<int, int>>& moves = ml.list;
+    GenerateAllMoves(st, moves);
     if (moves.empty()) {
         int ret = NoMovesScore(st, depth);
         if (TTEnabled()) TTStore(st, depth, ret, TT_EXACT, -1, -1);
