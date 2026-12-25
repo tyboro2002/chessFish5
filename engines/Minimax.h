@@ -196,7 +196,7 @@ static int Minimax(const GameState& st, int depth, int alpha, int beta, bool all
     if (SearchTimeUp()) return 0; // out of time: value is discarded by the caller
 
     // Draws by rule come first, so a stored table score can never hide them
-    if (IsThreefoldRepetition(st) || st.halfmoveClock >= 100 || IsInsufficientMaterial(st)) return 0;
+    if (IsRepetitionInSearch(st) || st.halfmoveClock >= 100 || IsInsufficientMaterial(st)) return 0;
 
     // Transposition table probe
     const int originalAlpha = alpha, originalBeta = beta;

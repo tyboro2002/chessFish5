@@ -511,6 +511,18 @@ inline bool IsThreefoldRepetition(const GameState &state) {
     return false;
 }
 
+// Draw inside the SEARCH: this position already occurred once before (2nd time).
+// The game rule needs 3 times, but in the search a position that comes back means
+// the line goes in circles, so scoring it as a draw right away is better.
+static inline bool IsRepetitionInSearch(const GameState& st) {
+    if (st.positionHistory.empty()) return false;
+    const uint64_t now = st.positionHistory.back();   // the last entry is this position
+    int seen = 0;
+    for (uint64_t h : st.positionHistory)
+        if (h == now && ++seen >= 2) return true;      // counts this one too, so 2 = seen before
+    return false;
+}
+
 inline EndGameResult GetEndGameResult(const GameState &state) {
     // Fifty-move rule draw
     // (but a checkmate given on that 100th half-move still counts as a win: FIDE 9.3)
