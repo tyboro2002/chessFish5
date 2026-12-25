@@ -401,6 +401,26 @@ inline void GenerateCapturesAndPromotions(const GameState& state, std::vector<st
         const bool isPawn = (ownPawns >> sq) & 1ULL;
         // pawns: captures, en passant and promotions; other pieces: only captures
         const uint64_t targets = isPawn ? (enemy | lastRanks | epSquare) : enemy;
+
+        // quick look first: most pieces can't capture anything; skip those without the full call
+        const uint64_t from = 1ULL << sq;
+        uint64_t reach;
+        if (isPawn) {
+            // a pawn reaches its two diagonal squares, and straight on only matters for a promotion
+            const uint64_t fwd = ctx.white ? (from << 8) : (from >> 8);
+            const uint64_t diag = ctx.white ? (((from & ~FILE_A) << 7) | ((from & ~FILE_H) << 9))
+                : (((from & ~FILE_A) >> 9) | ((from & ~FILE_H) >> 7));
+            reach = diag | (fwd & lastRanks);
+        }
+        else if ((bb.whiteKnights | bb.blackKnights) & from) reach = KnightAttacks((uint8_t)sq);
+        else if ((bb.whiteKing | bb.blackKing) & from) reach = KingAttacks((uint8_t)sq);
+        else {
+            reach = 0;   // sliders: a queen gets both
+            if ((bb.whiteBishops | bb.blackBishops | bb.whiteQueens | bb.blackQueens) & from) reach |= bishop_moves_magic((uint8_t)sq, ctx.occ);
+            if ((bb.whiteRooks | bb.blackRooks | bb.whiteQueens | bb.blackQueens) & from) reach |= rook_moves_magic((uint8_t)sq, ctx.occ);
+        }
+        if (!(reach & targets)) continue;   // nothing to capture or promote: next piece
+
         uint64_t m = GenerateMovesForSquare(state, (uint8_t)sq, ctx, targets);   // legality checked for these moves only
 
         while (m) {
