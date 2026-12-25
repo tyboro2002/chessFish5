@@ -22,7 +22,7 @@ inline const char *PART = "all";
 // A label groups runs in their own folder: "battery" saves to timing/results/battery/. Each folder
 // has its own baseline and runs are only compared within their folder, so battery runs never get
 // mixed up with plugged-in runs. "" = timing/results/ itself.
-inline const char *LABEL = "v9.3 speed";
+inline const char *LABEL = "v9.9 speed";
 
 // true: make this run the new baseline (the reference every later run is compared with).
 // Set it back to false afterwards, or every run becomes the baseline.
