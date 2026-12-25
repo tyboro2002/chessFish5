@@ -72,7 +72,7 @@ inline constexpr bool RESUME = true;
 // Label for the version of your engine being tested. It is written with every game and result
 // line, so elotest/viewer.html can compare versions, even within one results file. Change it
 // whenever you change the engine (e.g. "v1 quiescence", "v2 null-move pruning"). "" = no label.
-inline const std::string ENGINE_VERSION = "v8 pvs and lmr";   // engine as it is now
+inline const std::string ENGINE_VERSION = "v9.3 speed";   // engine as it is now
 
 // --- Parameter sweep ------------------------------------------------------------------------
 // Runs the whole SUITE once for every value in PARAM_VALUES, to find the best value of one

@@ -9,6 +9,23 @@
 
 //static int g_isolatedPawnPenalty = 10;
 
+// PeSTO value + square bonus in one table per side and piece, made once at compile time:
+// [white 0..5, black 6..11][square], black already mirrored and negative. Same numbers as
+// adding PESTO_*_VALUE and PESTO_*_TABLE per piece: one lookup instead of four.
+struct PestoCombined { int mg[12][64], eg[12][64]; };
+static constexpr PestoCombined MakePestoCombined() {
+    PestoCombined t{};
+    for (int p = 0; p < 6; ++p)
+        for (int sq = 0; sq < 64; ++sq) {
+            t.mg[p][sq] = PESTO_MG_VALUE[p] + PESTO_MG_TABLE[p][sq];                 // white: as in the tables
+            t.eg[p][sq] = PESTO_EG_VALUE[p] + PESTO_EG_TABLE[p][sq];
+            t.mg[p + 6][sq] = -(PESTO_MG_VALUE[p] + PESTO_MG_TABLE[p][sq ^ 56]);     // black: mirrored, negative
+            t.eg[p + 6][sq] = -(PESTO_EG_VALUE[p] + PESTO_EG_TABLE[p][sq ^ 56]);
+        }
+    return t;
+}
+static constexpr PestoCombined PESTO_COMBINED = MakePestoCombined();   // computed by the compiler
+
 static inline int EvaluateMaterial(const GameState &st) {
     const Bitboards &bb = st.bitboards;
     int score = 0;
@@ -16,14 +33,13 @@ static inline int EvaluateMaterial(const GameState &st) {
     // PeSTO: middlegame score, endgame score and game phase, added up over all pieces
     int mg = 0, eg = 0, phase = 0;
     auto addPieces = [&](uint64_t pieces, int piece, bool white) {
+        const int t = white ? piece : piece + 6;                            // which combined table
+        phase += PESTO_PHASE_INC[piece] * __builtin_popcountll(pieces);   // phase: once per piece type
         while (pieces) {
             int sq = __builtin_ctzll(pieces);   // square of the lowest piece
             pieces &= pieces - 1;               // remove that piece
-            int s = white ? sq : (sq ^ 56);     // tables are from White's side: mirror the square for Black
-            int sign = white ? 1 : -1;
-            mg += sign * (PESTO_MG_VALUE[piece] + PESTO_MG_TABLE[piece][s]);   // middlegame: material + square bonus
-            eg += sign * (PESTO_EG_VALUE[piece] + PESTO_EG_TABLE[piece][s]);   // endgame: material + square bonus
-            phase += PESTO_PHASE_INC[piece];                                    // how much "middlegame" this piece adds
+            mg += PESTO_COMBINED.mg[t][sq];     // middlegame: material + square bonus
+            eg += PESTO_COMBINED.eg[t][sq];     // endgame: material + square bonus
         }
     };
 
@@ -47,16 +63,13 @@ static inline int EvaluateMaterial(const GameState &st) {
 
     // Positional evaluation
     auto countIsolatedPawns = [](uint64_t pawns) -> int {
-        uint64_t files = FILE_A; // file a, shifted to each file below
-        int isolated = 0;
-        for (int i = 0; i < 8; ++i) {
-            uint64_t fileMask = files << i;
-            uint64_t filePawns = pawns & fileMask;
-            if (filePawns && !(pawns & (fileMask << 1)) && !(pawns & (fileMask >> 1))) {
-                isolated += __builtin_popcountll(filePawns);
-            }
-        }
-        return isolated;
+        // one bit per file that has a pawn: fold the 8 ranks onto one byte
+        uint64_t f = pawns | (pawns >> 32); f |= f >> 16; f |= f >> 8; f &= 0xFF;
+        // no pawn on either neighbouring file (the a- and h-file each have only one neighbour)
+        const uint64_t neighbours = ((f << 1) | (f >> 1)) & 0xFF;
+        const uint64_t isolatedFiles = f & ~neighbours;
+        // the pawns on those files: spread the byte to whole files again
+        return __builtin_popcountll(pawns & (isolatedFiles * FILE_A));
     };
 
     // Penalize isolated pawns
