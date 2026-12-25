@@ -109,22 +109,16 @@ static inline int EvaluateMaterial(const GameState &st) {
 
 // Return approximate value of the piece occupying square `sq` in position `st`.
 // Values are the same scale as EvaluateMaterial (centipawns).
-static inline int PieceValueAt(const GameState &st, uint8_t sq) {
-    const Bitboards &bb = st.bitboards;
-    uint64_t mask = (1ULL << sq);
-    if (bb.whitePawns & mask) return 100;
-    if (bb.whiteKnights & mask) return 320;
-    if (bb.whiteBishops & mask) return 330;
-    if (bb.whiteRooks & mask) return 500;
-    if (bb.whiteQueens & mask) return 900;
-    if (bb.whiteKing & mask) return 10000;
-
-    if (bb.blackPawns & mask) return 100;
-    if (bb.blackKnights & mask) return 320;
-    if (bb.blackBishops & mask) return 330;
-    if (bb.blackRooks & mask) return 500;
-    if (bb.blackQueens & mask) return 900;
-    if (bb.blackKing & mask) return 10000;
+static inline int PieceValueAt(const GameState& st, uint8_t sq) {
+    // one test per piece type (both colours together): the value doesn't depend on the colour
+    const Bitboards& bb = st.bitboards;
+    const uint64_t mask = (1ULL << sq);
+    if ((bb.whitePawns | bb.blackPawns) & mask) return 100;
+    if ((bb.whiteKnights | bb.blackKnights) & mask) return 320;
+    if ((bb.whiteBishops | bb.blackBishops) & mask) return 330;
+    if ((bb.whiteRooks | bb.blackRooks) & mask) return 500;
+    if ((bb.whiteQueens | bb.blackQueens) & mask) return 900;
+    if ((bb.whiteKing | bb.blackKing) & mask) return 10000;
     return 0;
 }
 
