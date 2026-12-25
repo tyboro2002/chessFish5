@@ -47,15 +47,16 @@ inline constexpr Mode MODE = Mode::RoundRobin;
 
 //   { name, ref, label, options }   - label and options are optional: { "v7", "v7" } works too
 inline const std::vector<Version> VERSIONS = {
-    { "dev", "", "2nd repetition = draw" },                 // the code in your folder right now
+    //{ "dev", "", "2nd repetition = draw" },                 // the code in your folder right now
+    { "v10", "v10", "twofold repetition" },
     { "v9", "v9", "Speed: 2.5x faster search" },
-    //{ "v8", "v8", "PVS + LMR" },
-    //{ "pp", "passed_pawn_bonus", "Passed pawn bonus" },   // in a gauntlet: the one that plays all the others
-    //{ "v7", "v7", "Speed: fast legality check" },
-    //{ "v6", "v6", "PeSTO evaluation" },
-    //{ "v5", "v5", "LMR (late move reductions)" },
-    //{ "v4", "v4", "Null-move pruning" },
-    //{ "v3", "v3", "Quiescence search" },
+    { "v8", "v8", "PVS + LMR" },
+    { "pp", "passed_pawn_bonus", "Passed pawn bonus" },   // in a gauntlet: the one that plays all the others
+    { "v7", "v7", "Speed: fast legality check" },
+    { "v6", "v6", "PeSTO evaluation" },
+    { "v5", "v5", "LMR (late move reductions)" },
+    { "v4", "v4", "Null-move pruning" },
+    { "v3", "v3", "Quiescence search" },
 };
 
 // --- How both sides play: time controls -----------------------------------------------------
@@ -124,7 +125,7 @@ inline constexpr double SPRT_BETA = 0.05;  // chance to miss a real improvement 
 // Subfolder of comparetest/results for this bench. Use a new name to keep a bench separate
 // (e.g. "2026-12-22 pp vs old versions"), or the same name to continue and add to an earlier one.
 // "" = the results folder itself. Load that folder's files into viewer.html to see the bench.
-inline const std::string RUN_FOLDER = "v10 bench"; //"general_compares";
+inline const std::string RUN_FOLDER = "general_compares"; //"general_compares";
 
 // Every game is written to
 //   comparetest/results/<RUN_FOLDER>/<time control>/<name>@<commit>-vs-<name>@<commit>_games.txt
