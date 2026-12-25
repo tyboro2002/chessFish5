@@ -172,13 +172,14 @@ inline MoveGenContext MakeMoveGenContext(const GameState& state) {
 // A piece that is not pinned, while not in check (and no en passant), needs no per-move check:
 // all its moves are legal. Only the king, pinned pieces, positions in check and en passant
 // test every move separately.
-inline uint64_t GenerateMovesForSquare(const GameState& state, uint8_t sq, const MoveGenContext& c) {
+inline uint64_t GenerateMovesForSquare(const GameState& state, uint8_t sq, const MoveGenContext& c, uint64_t targets = ~0ULL) {
     if ((unsigned)sq >= 64u) return 0ULL;
     uint64_t mask = 1ULL << sq;
     const Bitboards& bb = state.bitboards;
 
     // Helper: simulate each candidate move and remove those that leave our king in check
     auto FilterMovesNotLeavingKingInCheck = [&](const GameState& st, int fromSq, uint64_t moves) -> uint64_t {
+        moves &= targets;                       // only the wanted destinations (e.g. captures): test only those
         if (moves == 0) return (uint64_t)0;
 
         if (c.kingSq < 0) return moves;  // no king: nothing to check
@@ -263,7 +264,7 @@ inline uint64_t GenerateMovesForSquare(const GameState& state, uint8_t sq, const
         if (bb.whiteKing & mask) {
             uint64_t att = KingAttacks(sq) & ~c.whiteOcc; // don't capture white pieces
             // Castling: only from e1 (sq 4)
-            if (sq == 4) {
+            if (sq == 4 && (targets & ((1ULL << 6) | (1ULL << 2)))) {     // castling only if g1/c1 is wanted
                 // Kingside (e1->g1): f1(5), g1(6) empty and not attacked
                 if ((state.castlingRights & CASTLE_WHITE_K) && !c.inCheck) {
                     bool pathEmpty = ((c.occ & ((1ULL << 5) | (1ULL << 6))) == 0ULL);
@@ -316,7 +317,7 @@ inline uint64_t GenerateMovesForSquare(const GameState& state, uint8_t sq, const
         if (bb.blackKing & mask) {
             uint64_t att = KingAttacks(sq) & ~c.blackOcc; // don't capture black pieces
             // Castling: only from e8 (sq 60)
-            if (sq == 60) {
+            if (sq == 60 && (targets & ((1ULL << 62) | (1ULL << 58)))) {  // castling only if g8/c8 is wanted
                 // Kingside (e8->g8): f8(61), g8(62) empty and not attacked
                 if ((state.castlingRights & CASTLE_BLACK_K) && !c.inCheck) {
                     bool pathEmpty = ((c.occ & ((1ULL << 61) | (1ULL << 62))) == 0ULL);
@@ -398,10 +399,9 @@ inline void GenerateCapturesAndPromotions(const GameState& state, std::vector<st
         const int sq = __builtin_ctzll(own);
         own &= own - 1ULL;
         const bool isPawn = (ownPawns >> sq) & 1ULL;
-        uint64_t m = GenerateMovesForSquare(state, (uint8_t)sq, ctx);
-
-        // keep only the moves quiescence searches
-        m &= isPawn ? (enemy | lastRanks | epSquare) : enemy;
+        // pawns: captures, en passant and promotions; other pieces: only captures
+        const uint64_t targets = isPawn ? (enemy | lastRanks | epSquare) : enemy;
+        uint64_t m = GenerateMovesForSquare(state, (uint8_t)sq, ctx, targets);   // legality checked for these moves only
 
         while (m) {
             const int to = __builtin_ctzll(m);
