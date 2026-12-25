@@ -267,6 +267,18 @@ tbody tr{cursor:pointer}tbody tr:hover{background:light-dark(#eef1f3,#262b30)}tb
 .moves a.cur{background:var(--red);color:#fff}
 .moves .n{color:var(--mute)}
 svg#mat{width:100%;height:110px;display:block;margin-top:10px;cursor:pointer}
+.bwrap{display:grid;grid-template-columns:24px minmax(0,1fr);gap:6px}
+.evbar{position:relative;border-radius:2px;overflow:hidden;border:2px solid var(--ink);background:linear-gradient(to top,#f1f2f3 var(--w,50%),#3d4246 var(--w,50%))}
+.evbar.flip{background:linear-gradient(to bottom,#f1f2f3 var(--w,50%),#3d4246 var(--w,50%))}
+.evbar.off{background:#8b949b}
+#evTxt{position:absolute;left:0;right:0;text-align:center;font-size:10px;font-weight:600;font-variant-numeric:tabular-nums}
+#evTxt.bot{bottom:3px}#evTxt.top{top:3px}
+svg#evGraph{width:100%;height:90px;display:block;margin-top:12px;cursor:pointer;border-radius:4px}
+.evctl{display:flex;gap:8px 14px;flex-wrap:wrap;align-items:center;margin-top:8px}
+.evctl label{font-size:14px;display:inline-flex;gap:6px;align-items:center;cursor:pointer}
+.evctl input{width:18px;height:18px;min-height:0;padding:0;accent-color:var(--red)}
+#evNote{margin:6px 0 0;min-height:1.4em}
+#moves .mis:not(.cur){box-shadow:inset 0 -2px #f0a020}#moves .blu:not(.cur){box-shadow:inset 0 -2px #e8251a}
 .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 .actions a{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:6px;color:var(--ink);text-decoration:none}
 #copied{font-size:13px;color:var(--mute);align-self:center}
@@ -284,19 +296,23 @@ svg#mat{width:100%;height:110px;display:block;margin-top:10px;cursor:pointer}
    </div>
    <div class="tbox scroll"><table><thead><tr><th>#</th><th>Configuration</th><th>Opponent</th><th>Colour</th><th>Result</th><th>Ended by</th><th>Moves</th></tr></thead><tbody id="gbody"></tbody></table></div>
    <p class="note" id="gcount"></p>
+   <div class="actions"><button id="dlAll" type="button" title="Only the games in the list above, so the filters count">Download all as PGN</button></div>
   </div>
   <div class="card" id="viewer">
    <div class="who" id="topName">–</div>
-   <div class="board" id="board" aria-label="Chess board"></div>
+   <div class="bwrap"><div class="evbar off" id="evBar" role="img" aria-label="Not evaluated yet"><span id="evTxt"></span></div><div class="board" id="board" aria-label="Chess board"></div></div>
    <div class="who" id="botName">–</div>
    <div class="ctrl">
     <button id="bFirst" aria-label="Start">⏮</button><button id="bPrev" aria-label="Previous move">◀</button><button id="bNext" aria-label="Next move">▶</button><button id="bLast" aria-label="End">⏭</button><button id="bPlay">Play</button><button id="bFlip">Flip</button>
    </div>
+   <svg id="evGraph" role="img" aria-label="Evaluation during the game"></svg>
+   <div class="evctl"><button id="evRun" type="button">Evaluate with Stockfish</button><label title="Start as soon as you open a game"><input type="checkbox" id="evAuto">Always evaluate</label></div>
+   <p class="note" id="evNote"></p>
    <svg id="mat" role="img" aria-label="Material balance during the game"></svg>
    <p class="note" style="margin-top:2px">Material balance from your engine's side (pawn = 1). Click to jump.</p>
    <dl class="info" id="info"></dl>
    <div class="moves" id="moves"></div>
-   <div class="actions"><button id="copy">Copy PGN</button><a id="lichess" href="#">Analyse on Lichess</a><span id="copied"></span></div>
+   <div class="actions"><button id="copy">Copy PGN</button><button id="dl" type="button">Download PGN</button><a id="lichess" href="#">Analyse on Lichess</a><span id="copied"></span></div>
   </div>
  </div>
 </section>
@@ -2307,10 +2323,149 @@ function renderGames() {
   $('chips').innerHTML = extra ? `<button class="chip" id="chipX" type="button" aria-label="Remove filter ${esc(extra.label)}">${esc(extra.label)} ✕</button>` : '';
   $('gbody').innerHTML = list.map(g => `<tr data-id="${g.id}" class="${cur === g ? 'sel' : ''}"><td>${g.id}</td><td>${esc(g.block.label)}</td><td>Stockfish ${g.sf}</td><td>${g.white ? 'White' : 'Black'}</td><td class="${g.k}">${word[g.k]}</td><td>${esc(g.reason)}</td><td>${Math.ceil(g.uci.length / 2)}</td></tr>`).join('') || '<tr><td colspan="7" class="note">No games match these filters.</td></tr>';
   $('gcount').textContent = `${list.length} of ${games.length} games shown. Click a game to replay it; use the arrow keys to step.`;
+  $('dlAll').disabled = !list.length; $('dlAll').textContent = `Download all as PGN (${list.length})`;
   if (!cur || !list.includes(cur)) { if (list.length) open(list[0], true); else clearViewer(); }
 }
 ['fCfgSel', 'fLvl', 'fRes', 'fCol'].forEach(id => $(id).addEventListener('change', () => { if (id === 'fCfgSel' && $(id).value !== '') select(blocks[+$(id).value]); else renderGames(); }));
 $('gbody').addEventListener('click', e => { const tr = e.target.closest('tr[data-id]'); if (tr) open(games[+tr.dataset.id - 1]); });
+
+// ------------------------------------------------------------------ evaluation by Stockfish
+// Settings of the evaluation bar and graph
+const EVAL_DEPTH = 13;     // how deep Stockfish looks at each position: 13 is about 10-30 s per game, +1 takes about 1.5x as long
+const EVAL_MISTAKE = 10;   // a move that lowers the mover's winning chance by this many % is a mistake (?)
+const EVAL_BLUNDER = 15;   // ... and by this many % a blunder (??). Same limits as Lichess.
+
+// host: { ucis(), plies(), ply(), go(ply), flip(), names(): [white, black] } of the open game
+function makeEval(host) {
+  const known = new Map();      // evaluations per game (moves -> list), kept while the page is open
+  let game = null, running = false, wanted = false, worker = null, geo = null, problem = '';
+  // centipawns -> winning chance of White in % (the Lichess formula); a mate counts as 0 or 100
+  const chance = p => p.mate !== undefined ? (p.mate > 0 ? 100 : 0) : 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * p.cp)) - 1);
+  const text = p => p.over ? p.over : p.mate !== undefined ? (p.mate > 0 ? '' : '−') + 'M' + Math.abs(p.mate) : (p.cp > 0 ? '+' : p.cp < 0 ? '−' : '') + (Math.abs(p.cp) / 100).toFixed(1);
+  const dur = s => s < 60 ? `${Math.max(1, Math.round(s))} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`;
+
+  // the engine is a separate file next to this page, only loaded when it is needed
+  function loadEngine() {
+    if (worker) return Promise.resolve(worker);
+    return new Promise((ok, fail) => {
+      const start = () => {
+        try { worker = new Worker(URL.createObjectURL(new Blob([window.STOCKFISH_SOURCE], { type: 'text/javascript' }))); } catch (e) { return fail(e); }
+        worker.onerror = () => { worker = null; fail(new Error('Stockfish could not start in this browser')); };
+        worker.onmessage = e => { if (e.data === 'uciok') ok(worker); };
+        worker.postMessage('uci');
+      };
+      if (window.STOCKFISH_SOURCE) return start();
+      const s = document.createElement('script'); s.src = 'stockfish.js';
+      s.onload = start; s.onerror = () => { s.remove(); fail(new Error('stockfish.js was not found: it must be in the same folder as this page')); };
+      document.head.appendChild(s);
+    });
+  }
+  // one position, with the moves before it so repetitions count
+  function evaluate(ucis, whiteToMove) {
+    return new Promise((ok, fail) => {
+      let last = null;
+      worker.onerror = () => { worker = null; fail(new Error('Stockfish stopped unexpectedly')); };
+      worker.onmessage = e => {
+        const l = String(e.data), m = /^info .*score (cp|mate) (-?\d+)(?! (?:lower|upper)bound)/.exec(l);
+        if (m) last = { [m[1]]: whiteToMove ? +m[2] : -m[2] };
+        const b = /^bestmove (\S+)/.exec(l); if (b) ok(last ? { ...last, best: b[1] } : { cp: 0 });
+      };
+      worker.postMessage('position startpos' + (ucis.length ? ' moves ' + ucis.join(' ') : ''));
+      worker.postMessage('go depth ' + EVAL_DEPTH);
+    });
+  }
+  async function run() {
+    wanted = true; problem = ''; if (running) return; running = true; draw();
+    try {
+      await loadEngine();
+      while (wanted && game) {
+        const g = game, i = g.ev.findIndex(x => !x); if (i < 0) break;
+        if (!g.t0) { g.t0 = performance.now(); g.n0 = i; }
+        g.ev[i] = g.over[i] || await evaluate(g.ucis.slice(0, i), i % 2 === 0);
+        if (g === game) draw();
+      }
+    } catch (e) { problem = e.message; }
+    if (game) game.t0 = 0;
+    running = false; wanted = false; draw();
+  }
+  function open() {
+    const ucis = host.ucis().slice(0, host.plies()), key = ucis.join(' ');
+    if (game && game.key === key) return;
+    if (game) game.t0 = 0;
+    game = known.get(key);
+    if (!game) {
+      // positions where the game is over get their score from the rules, not from Stockfish
+      const ch = new Chess(), over = [null], sans = [], seen = {}, count = () => { const k = ch.fen().split(' ').slice(0, 4).join(' '); return seen[k] = (seen[k] || 0) + 1; };
+      count();
+      for (const u of ucis) {
+        const m = ch.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }); if (!m) break;
+        sans.push(m.san); const n = count();
+        over.push(ch.in_checkmate() ? { mate: m.color === 'w' ? 1 : -1, over: m.color === 'w' ? '1-0' : '0-1' } : ch.in_stalemate() || n >= 3 || ch.insufficient_material() ? { cp: 0, over: '½' } : null);
+      }
+      game = { key, ucis, sans, over, ev: new Array(ucis.length + 1).fill(null), t0: 0, n0: 0 };
+      known.set(key, game);
+    }
+    problem = '';
+    if ($('evAuto').checked) run(); else wanted = false;
+    draw();
+  }
+  function close() { game = null; wanted = false; draw(); }
+  // how much winning chance (in %) the move that led to position i cost its player
+  const loss = i => { const a = game.ev[i - 1], b = game.ev[i]; if (!i || !a || !b) return 0; const d = chance(a) - chance(b); return i % 2 ? d : -d; };
+  const kind = i => { const l = loss(i); return l >= EVAL_BLUNDER ? 'blunder' : l >= EVAL_MISTAKE ? 'mistake' : ''; };
+  const sanOf = (i, uci) => { const ch = new Chess(); game.ucis.slice(0, i).forEach(u => ch.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] })); const m = ch.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] }); return m ? m.san : uci; };
+  const moveName = i => i ? `${Math.ceil(i / 2)}${i % 2 ? '.' : '…'} ${game.sans[i - 1]}` : 'Start position';
+  function verdict(i) { // e.g. "17. Qxb7?? is a blunder: +0.4 → −3.1. Better was Rd1."
+    const k = kind(i); if (!k) return '';
+    const b = game.ev[i - 1].best;
+    return `<b>${esc(moveName(i))}${k === 'blunder' ? '??' : '?'}</b> is a ${k}: ${text(game.ev[i - 1])} → ${text(game.ev[i])}.` + (b && b !== game.ucis[i - 1] ? ` Better was <b>${esc(sanOf(i - 1, b))}</b>.` : '');
+  }
+  function draw() {
+    const svg = $('evGraph'), bar = $('evBar'), btn = $('evRun');
+    if (!game) { svg.innerHTML = ''; bar.className = 'evbar off'; $('evTxt').textContent = ''; $('evNote').textContent = ''; btn.disabled = true; return; }
+    const ev = game.ev, done = ev.filter(Boolean).length, n = Math.max(1, ev.length - 1), p = ev[Math.min(host.ply(), ev.length - 1)], flip = host.flip();
+    // bar: White's part starts at White's side of the board
+    bar.className = 'evbar' + (p ? '' : ' off') + (flip ? ' flip' : '');
+    const c = p ? chance(p) : 50; bar.style.setProperty('--w', c + '%');
+    $('evTxt').textContent = p ? text(p).replace(/^[+−]/, '') : ''; $('evTxt').className = (c >= 50) !== flip ? 'bot' : 'top'; $('evTxt').style.color = c >= 50 ? '#1b1d1f' : '#f4f4f4';
+    bar.setAttribute('aria-label', p ? `Evaluation ${text(p)}` : 'Not evaluated yet'); bar.title = p ? `Evaluation: ${text(p)} (+ is better for White)` : 'Not evaluated yet';
+    // graph: the side at the bottom of the board is also at the bottom here
+    const W = svg.clientWidth || 380, H = 90, X = i => i / n * W, Y = x => flip ? x / 100 * H : H - x / 100 * H, base = flip ? 0 : H;
+    let pts = [], area = ''; const flush = () => { if (pts.length) area += `<polygon points="${X(pts[0][0])},${base} ${pts.map(([i, y]) => X(i) + ',' + y).join(' ')} ${X(pts[pts.length - 1][0])},${base}" fill="#f1f2f3"/>`; pts = []; };
+    ev.forEach((x, i) => { if (x) pts.push([i, Y(chance(x))]); else flush(); }); flush();
+    const lastDone = ev.findIndex(x => !x), rest = lastDone < 0 ? n : Math.max(0, lastDone - 1);
+    let dots = ''; for (let i = 1; i <= n; i++) { const k = kind(i); if (k) dots += `<circle cx="${X(i)}" cy="${Math.min(H - 5, Math.max(5, Y(chance(ev[i]))))}" r="4" fill="${k === 'blunder' ? '#e8251a' : '#f0a020'}" stroke="#1b1d1f" stroke-width="1"/>`; }
+    svg.innerHTML = `<rect width="${W}" height="${H}" fill="#3d4246"/>${area}` + (rest < n ? `<rect x="${X(rest)}" width="${W - X(rest)}" height="${H}" fill="#8b949b"/>` : '') +
+      `<line x2="${W}" y1="${H / 2}" y2="${H / 2}" stroke="#8b949b" stroke-dasharray="6 5"/>${dots}<line x1="${X(host.ply())}" x2="${X(host.ply())}" y2="${H}" stroke="#e8251a" stroke-width="2"/>`;
+    geo = { n, W };
+    // button and text
+    const complete = done === ev.length;
+    btn.disabled = complete; btn.textContent = complete ? 'Evaluated' : running && wanted ? 'Stop' : done ? 'Continue' : 'Evaluate with Stockfish';
+    let note = '';
+    if (problem) note = esc(problem);
+    else if (running && wanted) { const k = done - game.n0, left = k > 4 && game.t0 ? (performance.now() - game.t0) / 1000 / k * (ev.length - done) : 0; note = `Position ${done} of ${ev.length}${left ? `, about ${dur(left)} left` : ''}`; }
+    else if (complete) {
+      const cnt = s => { let m = 0, b = 0; for (let i = s; i <= n; i += 2) { const k = kind(i); if (k === 'mistake') m++; else if (k === 'blunder') b++; } return `${m} mistake${m === 1 ? '' : 's'}, ${b} blunder${b === 1 ? '' : 's'}`; }, [w, b] = host.names();
+      note = `<b>${esc(w)}</b> (white): ${cnt(1)}<br><b>${esc(b)}</b> (black): ${cnt(2)}`;
+    }
+    const v = p ? verdict(host.ply()) : '';
+    $('evNote').innerHTML = note + (v ? (note ? '<br>' : '') + v : '');
+    document.querySelectorAll('#moves [data-p]').forEach(a => { const k = kind(+a.dataset.p); a.classList.toggle('mis', k === 'mistake'); a.classList.toggle('blu', k === 'blunder'); });
+  }
+  const at = e => { const r = $('evGraph').getBoundingClientRect(); return Math.max(0, Math.min(geo.n, Math.round((e.clientX - r.left) / r.width * geo.n))); };
+  $('evRun').onclick = () => { if (running && wanted) { wanted = false; draw(); } else run(); };
+  $('evGraph').addEventListener('click', e => { if (game && geo) host.go(at(e)); });
+  $('evGraph').addEventListener('pointermove', e => { if (!game || !geo) return; const i = at(e), p = game.ev[i]; host.tip(e, `<b>${esc(moveName(i))}</b><br>${p ? 'Evaluation: ' + text(p) : 'Not evaluated yet'}${verdict(i) ? '<br>' + verdict(i) : ''}<br><span style="opacity:.7">Click to jump here</span>`); });
+  $('evGraph').addEventListener('pointerleave', () => hideTip());
+  try { $('evAuto').checked = localStorage.getItem('cf5-eval-auto') === '1'; } catch {}
+  $('evAuto').onchange = () => { try { localStorage.setItem('cf5-eval-auto', $('evAuto').checked ? '1' : '0'); } catch {} if ($('evAuto').checked && game) run(); };
+  new ResizeObserver(() => draw()).observe($('evGraph'));
+  return { open, close, draw };
+}
+const evalView = makeEval({
+  ucis: () => cur.uci, plies: () => view.sans.length, ply: () => ply, go: p => { stop(); go(p); }, flip: () => flip, tip: (e, h) => showTip(e.clientX, e.clientY, h),
+  names: () => { const a = 'ChessFish5', b = `Stockfish ${cur.sf}`; return cur.white ? [a, b] : [b, a]; }
+});
 
 // ---------- viewer
 function replay(g) {
@@ -2324,9 +2479,9 @@ function replay(g) {
   }
   return { fens, sans, last, mat, openingPlies: Math.min(6, sans.length) };
 }
-function clearViewer() { cur = null; view = null; $('board').innerHTML = boardHTML(new Chess().fen(), null); $('info').innerHTML = ''; $('moves').innerHTML = ''; $('mat').innerHTML = ''; $('topName').textContent = '–'; $('botName').textContent = '–'; }
+function clearViewer() { cur = null; view = null; evalView.close(); $('board').innerHTML = boardHTML(new Chess().fen(), null); $('info').innerHTML = ''; $('moves').innerHTML = ''; $('mat').innerHTML = ''; $('topName').textContent = '–'; $('botName').textContent = '–'; }
 function open(g, quiet) {
-  stop(); cur = g; view = replay(g); ply = view.fens.length - 1; flip = !g.white;
+  stop(); cur = g; view = replay(g); ply = view.fens.length - 1; flip = !g.white; evalView.open();
   document.querySelectorAll('#gbody tr').forEach(tr => tr.classList.toggle('sel', +tr.dataset.id === g.id));
   const op = OPENINGS[g.uci.slice(0, 6).join(' ')] || 'Custom start';
   const word = { W: 'Your engine won', D: 'Draw', L: 'Stockfish won' };
@@ -2365,6 +2520,7 @@ function show() {
   const mb = $('moves'), c = mb.querySelector('.cur'); // scroll only the move list, never the page
   if (c) { const top = c.offsetTop - mb.offsetTop; if (top < mb.scrollTop || top > mb.scrollTop + mb.clientHeight - 24) mb.scrollTop = top - mb.clientHeight / 2; }
   drawMat();
+  evalView.draw();
 }
 $('moves').addEventListener('click', e => { const a = e.target.closest('a[data-p]'); if (a) { stop(); ply = +a.dataset.p; show(); } });
 function drawMat() {
@@ -2396,6 +2552,26 @@ function pgnOf(g) {
   let mv = ''; v.sans.forEach((s, i) => { mv += (i % 2 === 0 ? `${i / 2 + 1}. ` : '') + s + ' '; });
   return tags.map(([k, x]) => `[${k} "${String(x).replace(/"/g, "'")}"]`).join('\n') + '\n\n' + (mv + g.result).replace(/(.{1,78})(\s|$)/g, '$1\n').trim() + '\n';
 }
+// saves text as a file on this computer
+function download(name, text) {
+  const a = document.createElement('a'), url = URL.createObjectURL(new Blob([text], { type: 'application/x-chess-pgn' }));
+  a.href = url; a.download = name.replace(/[^\w. -]+/g, '-'); document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+// PGN of many games. Converting takes a while for long lists: pause now and then so the page stays usable.
+async function downloadAll(btn, list, name) {
+  if (!list.length) return;
+  const label = btn.textContent, out = []; btn.disabled = true;
+  try {
+    let t = performance.now();
+    for (let i = 0; i < list.length; i++) {
+      out.push(pgnOf(list[i]));
+      if (performance.now() - t > 50) { btn.textContent = `Converting ${i + 1} of ${list.length}`; await new Promise(r => setTimeout(r)); t = performance.now(); }
+    }
+    download(name, out.join('\n'));
+  } finally { btn.textContent = label; btn.disabled = false; }
+}
+$('dl').onclick = () => { if (cur) download(`elotest game ${cur.id} ${cur.block.label} vs Stockfish ${cur.sf}.pgn`, pgnOf(cur)); };
+$('dlAll').onclick = () => { const list = filtered(); downloadAll($('dlAll'), list, `elotest ${list.length} games.pgn`); };
 $('copy').onclick = async () => { if (!cur) return; const text = pgnOf(cur);
   try { await navigator.clipboard.writeText(text); $('copied').textContent = 'PGN copied'; }
   catch { const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); $('copied').textContent = ok ? 'PGN copied' : 'Copy was blocked by the browser'; } setTimeout(() => $('copied').textContent = '', 2500); };
