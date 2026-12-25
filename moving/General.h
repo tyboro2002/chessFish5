@@ -65,53 +65,26 @@ inline void MovePiece(GameState &state, int fromSq, int toSq, char promo = 0) {
     uint8_t oldEnPassant = state.enPassantSquare;
     bool movingIsWhite = (bb.whitePawns & fromMask) != 0;
 
-    uint64_t *movedBB = nullptr;
-    auto tryMove = [&](uint64_t &pieceBB) -> bool {
-        if (pieceBB & fromMask) {
-            pieceBB &= ~fromMask;
-            pieceBB |= toMask;
-            movedBB = &pieceBB;
-            return true;
+    // Which piece moves: its Zobrist number (same order as ZOBRIST_BITBOARD, white pawn first)
+    int moved = -1;
+    for (int i = 0; i < 12; ++i)
+        if (bb.*ZOBRIST_BITBOARD[i] & fromMask) { moved = i; break; }
+    if (moved < 0) return;   // no piece found on fromSq
+
+    // move it: sticker off fromSq, sticker on toSq
+    {
+        uint64_t& m = bb.*ZOBRIST_BITBOARD[moved];
+        m = (m & ~fromMask) | toMask;
+        h ^= ZOBRIST_KEYS.piece[moved][fromSq] ^ ZOBRIST_KEYS.piece[moved][toSq];
+    }
+
+    // a capture: the piece that stood on toSq comes off the board (there is at most one)
+    if (capture) {
+        for (int i = 0; i < 12; ++i) {
+            if (i == moved) continue;
+            uint64_t& p = bb.*ZOBRIST_BITBOARD[i];
+            if (p & toMask) { h ^= ZOBRIST_KEYS.piece[i][toSq]; p &= ~toMask; break; }
         }
-        return false;
-    };
-
-    // Try white pieces
-    if (tryMove(bb.whitePawns)) goto moved;
-    if (tryMove(bb.whiteKnights)) goto moved;
-    if (tryMove(bb.whiteBishops)) goto moved;
-    if (tryMove(bb.whiteRooks)) goto moved;
-    if (tryMove(bb.whiteQueens)) goto moved;
-    if (tryMove(bb.whiteKing)) goto moved;
-
-    // Try black pieces
-    if (tryMove(bb.blackPawns)) goto moved;
-    if (tryMove(bb.blackKnights)) goto moved;
-    if (tryMove(bb.blackBishops)) goto moved;
-    if (tryMove(bb.blackRooks)) goto moved;
-    if (tryMove(bb.blackQueens)) goto moved;
-    if (tryMove(bb.blackKing)) goto moved;
-
-    // No piece found on fromSq
-    return;
-
-moved:
-    // Clear destination bit from all other bitboards except the moved one
-    uint64_t clearMask = ~toMask;
-    // i is the Zobrist piece number (Z_WHITE_PAWN ... Z_BLACK_KING); ZOBRIST_BITBOARD in Zobrist.h
-    // gives its bitboard, so this loop always uses the same order as ComputeZobrist.
-    for (int i = 0; i < 12; ++i) {
-        uint64_t* p = &(bb.*ZOBRIST_BITBOARD[i]);
-        if (p == movedBB) {
-            // the piece that moves: sticker off fromSq, sticker on toSq
-            h ^= ZOBRIST_KEYS.piece[i][fromSq];
-            h ^= ZOBRIST_KEYS.piece[i][toSq];
-            continue;   // it is the piece that just moved here: not captured, don't clear it
-        }
-        if (*p & toMask) {            // a piece of this type is still on toSq -> it is being captured
-            h ^= ZOBRIST_KEYS.piece[i][toSq];
-        }
-        *p &= clearMask;              // remove it from the board (what the old loop did)
     }
 
     // Handle en-passant capture: if a pawn moved to the old en-passant target square
