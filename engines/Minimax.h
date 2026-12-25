@@ -136,18 +136,24 @@ static int Quiescence(const GameState &st, int alpha, int beta, int qply = 0) {
     // promotions. With none of those, the side might still have quiet moves: only then check that.
     ScopedMoveList ml;                                   // this node's list (reused, no malloc)
     std::vector<std::pair<int, int>>& moves = ml.list;
-    if (inCheck && qply < 8) GenerateAllMoves(st, moves); else GenerateCapturesAndPromotions(st, moves);
-    if (moves.empty() && ((inCheck && qply < 8) || !HasAnyLegalMove(st))) return NoMovesScore(st, 0);
-
     int best;
     if (inCheck && qply < 8) {
+        // in check (first plies): every move, as before
+        GenerateAllMoves(st, moves);
+        if (moves.empty()) return NoMovesScore(st, 0);
         best = white ? std::numeric_limits<int>::min() / 2 : std::numeric_limits<int>::max() / 2;
-    } else {
+    }
+    else {
+        // Stand pat first: if the evaluation already ends the search here, no capture list is needed,
+        // only "is it mate or stalemate?" (a position without any legal move scores that, as before).
         int standPat = EvaluateMaterial(st);
-        if (white) { if (standPat >= beta) return standPat; alpha = std::max(alpha, standPat); }
-        else       { if (standPat <= alpha) return standPat; beta = std::min(beta, standPat); }
+        const bool cut = white ? standPat >= beta : standPat <= alpha;
+        if (cut || qply >= 32) return HasAnyLegalMove(st) ? standPat : NoMovesScore(st, 0);   // 32: safety cap
+        // the search goes on: now the captures and promotions
+        GenerateCapturesAndPromotions(st, moves);
+        if (moves.empty() && !HasAnyLegalMove(st)) return NoMovesScore(st, 0);
+        if (white) alpha = std::max(alpha, standPat); else beta = std::min(beta, standPat);
         best = standPat;
-        if (qply >= 32) return best; // safety cap
     }
     OrderMoves(st, 0, moves, -1, -1);
     const uint64_t pawns = st.bitboards.whitePawns | st.bitboards.blackPawns;
