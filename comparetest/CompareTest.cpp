@@ -242,7 +242,7 @@ static bool SetUpEngine(UciProcess &e, const std::string &options) {
     if (e.waitFor("uciok", 10000).empty()) return false;
     if (g_tc.moveTimeMs > 0) {
         e.send("setoption name Engine value MinimaxIterative");
-        e.send("setoption name Depth value 20");
+        e.send("setoption name Depth value 64");   // no depth cap: the time per move decides (all versions alike)
     } else {
         e.send("setoption name Engine value Minimax");
         e.send("setoption name Depth value " + std::to_string(g_tc.depth));

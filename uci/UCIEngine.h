@@ -20,7 +20,7 @@
 static int RunUCI() {
     // Engine configuration (adjustable via setoption)
     EngineType uciEngine = EngineType::MinimaxIterative;
-    int uciDepth = 10;               // default depth limit
+    int uciDepth = 64;               // default depth limit: 64 = no cap (with a clock the time decides)
     // uciTimeMs is the per-move time budget in milliseconds (ms).
     int uciTimeMs = 3000;            // default 3000 ms (3 seconds)
     bool uciUseBook = false;
@@ -83,7 +83,7 @@ static int RunUCI() {
             std::cout << "option name Threads type spin default 1 min 1 max 1\n";   // the search is single-threaded
             std::cout << "option name UseTT type check default true\n";
             std::cout << "option name Engine type string default MinimaxIterative\n";
-            std::cout << "option name Depth type spin default 10 min 1 max 20\n";
+            std::cout << "option name Depth type spin default 64 min 1 max 64\n";
             std::cout << "uciok\n";
         } else if (token == "isready") {
             out("readyok");
@@ -182,15 +182,23 @@ static int RunUCI() {
             //   never more than a third of what's left
             // - nothing given: the fixed default (uciTimeMs)
             long long budget = uciTimeMs;
+            long long softBudget = -1;   // soft limit, only for clock games; -1 = none
             long long myTime = currentPos.whiteToMove ? wtime : btime;
             long long myInc = currentPos.whiteToMove ? winc : binc;
             if (movetime > 0) {
                 budget = std::max<long long>(10, movetime - 30);
             } else if (myTime >= 0) {
-                long long movesLeft = (movestogo > 0) ? movestogo + 1 : 30;
-                budget = myTime / movesLeft + myInc * 3 / 4;
-                budget = std::min(budget, myTime / 3);
-                budget = std::max<long long>(10, budget - 50); // keep a margin for overhead/network
+                // soft = the normal time for this move: after a finished depth the search doesn't start the
+                //        next one past this (it gets longer when the best move keeps changing)
+                // hard = the search is aborted here, so there's room for those longer moves
+                long long movesLeft = (movestogo > 0) ? movestogo + 1 : 40;
+                long long soft = myTime / movesLeft + myInc * 3 / 4;
+                long long hard = std::min(myTime / 4, soft * 3);
+                hard = std::min(hard, myTime - 50);                  // never close to running out
+                soft = std::min(soft, hard);
+                soft = std::max<long long>(5, soft - 20);            // margin for overhead
+                budget = std::max<long long>(10, hard - 20);
+                softBudget = soft;
             }
             if (infinite) { budget = 1LL << 30; if (searchDepth <= 0) useDepth = 64; }
             out("info string time budget " + (infinite ? std::string("infinite") : std::to_string(budget) + " ms") +
@@ -215,6 +223,7 @@ static int RunUCI() {
             infiniteSearch = infinite;
             GameState searchPos = currentPos; // the search thread gets its own copy
             int timeLimit = (int)std::min<long long>(budget, 1LL << 30);
+            g_softLimitMs = (infinite || softBudget < 0) ? -1 : (int)softBudget;
             EngineType engine = uciEngine;
             bool useBook = uciUseBook;
             searchThread = std::thread([=, &infiniteSearch]() {

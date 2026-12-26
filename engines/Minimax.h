@@ -23,6 +23,7 @@ static constexpr int NULL_MOVE_R = 2;    // how many plies less deep after a nul
 // as the deadline passes (g_searchAborted). Results of an aborted search are thrown away.
 static bool g_searchUseDeadline = false;
 static bool g_searchAborted = false;
+static int g_softLimitMs = -1;   // soft time limit for the next timed search (set by the UCI clock code); -1 = none
 static std::chrono::steady_clock::time_point g_searchDeadline;
 static uint32_t g_searchNodes = 0;
 // Set from another thread (UCI "stop") to end the current search as soon as possible
@@ -396,7 +397,11 @@ static std::pair<int,int> MinimaxChooseMove(const GameState &st, int depth, int 
 // depth reached within timeMillis. The clock is checked inside the search, so it never runs
 // much past the limit. If time runs out partway through a depth, the best move among the moves
 // that depth finished is used (the previous best is always searched first).
-static std::pair<int,int> MinimaxChooseMoveIterative(const GameState &st, int maxDepth = 10, int timeMillis = 5000) {
+// timeMillis = hard limit: the search is aborted there.
+// softMillis = soft limit: after a finished depth, don't start the next one once this much time is used
+//              (the next depth costs about twice as much, so it would mostly be aborted). -1 = no soft limit:
+//              then everything works as before (fixed time per move, Elo test, compare test).
+static std::pair<int,int> MinimaxChooseMoveIterative(const GameState &st, int maxDepth = 10, int timeMillis = 5000, int softMillis = -1) {
 	using clock = std::chrono::steady_clock;
 	auto startTime = clock::now();
 	if (maxDepth < 1) maxDepth = 1;
@@ -407,6 +412,13 @@ static std::pair<int,int> MinimaxChooseMoveIterative(const GameState &st, int ma
 
 	g_searchDeadline = startTime + std::chrono::milliseconds(timeMillis);
 	g_searchUseDeadline = true;
+	if (softMillis > 0) {   // only one legal move: nothing to think about, keep the time for later
+		std::vector<std::pair<int,int>> legal = GenerateAllMoves(st);
+		if (legal.size() == 1) { g_searchUseDeadline = false; return legal[0]; }
+	}
+	int bestChanges = 0;                     // how often the best move changed lately (halves every depth)
+	int prevScore = 0;                       // score of the previous finished depth
+	std::pair<int,int> lastDepthMove = {-1, -1};
 	for (int depth = 1; depth <= maxDepth; ++depth) {
 		int score = 0;
 		bool partial = false;
@@ -415,8 +427,19 @@ static std::pair<int,int> MinimaxChooseMoveIterative(const GameState &st, int ma
 		bestMove = move;
 		if (partial) break;          // out of time partway through this depth
 		g_lastCompletedDepth = depth;
+		const bool changed = depth > 1 && move != lastDepthMove;
+		bestChanges = bestChanges / 2 + (changed ? 2 : 0);
+		const int drop = depth > 1 ? (st.whiteToMove ? prevScore - score : score - prevScore) : 0; // got worse for us
+		lastDepthMove = move;
+		prevScore = score;
 		if (g_searchInfoCallback) g_searchInfoCallback(depth, score, move);
 		if (score > MATE_THRESHOLD || score < -MATE_THRESHOLD) break; // forced mate found
+		if (softMillis > 0) {
+			double scale = 1.0 + 0.25 * std::min(bestChanges, 4);   // best move keeps changing: up to 2x time
+			if (drop > 30) scale *= 1.3;                                // score fell: think a bit longer
+			const double used = std::chrono::duration<double, std::milli>(clock::now() - startTime).count();
+			if (used >= softMillis * scale) break;                      // next depth wouldn't fit: stop here
+		}
 	}
 	g_searchUseDeadline = false;
 	g_searchAborted = false;

@@ -115,7 +115,7 @@ inline std::pair<int,int> RunEngine(EngineType type, GameState &st, int searchDe
 			g_lastCompletedDepth = searchDepth;
 			return mv;
 		}
-		case EngineType::MinimaxIterative: return MinimaxChooseMoveIterative(st, searchDepth, timeLimitMs);
+		case EngineType::MinimaxIterative: return MinimaxChooseMoveIterative(st, searchDepth, timeLimitMs, g_softLimitMs);
 	    case EngineType::Random: return RandomChooseMove(st);
 	    case EngineType::MonteCarlo: return MonteCarloChooseMove(st, mcIterations, /*seed*/0, /*playoutDepth*/200);
 		default: return {-1,-1};
