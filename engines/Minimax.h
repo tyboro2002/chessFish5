@@ -57,10 +57,62 @@ static inline int NoMovesScore(const GameState &st, int depth) {
     return st.whiteToMove ? -(MATE_SCORE + depth) : (MATE_SCORE + depth);
 }
 
+// ---- SEE (static exchange evaluation) ----
+// What does a capture on `to` win or lose if both sides keep recapturing with their cheapest piece?
+static constexpr int SEE_VALUE[6] = { 100, 320, 330, 500, 900, 10000 };   // P N B R Q K (same as PieceValueAt)
+
+// every piece (both colours, within occ) that attacks square sq
+static inline uint64_t AttackersTo(const Bitboards& b, int sq, uint64_t occ) {
+    const uint64_t s = 1ULL << sq;
+    const uint64_t wpFrom = ((s >> 7) & ~FILE_A) | ((s >> 9) & ~FILE_H);   // squares a white pawn attacks sq from
+    const uint64_t bpFrom = ((s << 7) & ~FILE_H) | ((s << 9) & ~FILE_A);   // squares a black pawn attacks sq from
+    const uint64_t diag = b.whiteBishops | b.blackBishops | b.whiteQueens | b.blackQueens;
+    const uint64_t line = b.whiteRooks | b.blackRooks | b.whiteQueens | b.blackQueens;
+    return ((wpFrom & b.whitePawns) | (bpFrom & b.blackPawns)
+        | (KNIGHT_ATTACKS[sq] & (b.whiteKnights | b.blackKnights))
+        | (KING_ATTACKS[sq] & (b.whiteKing | b.blackKing))
+        | (bishop_moves_magic((uint8_t)sq, occ) & diag)
+        | (rook_moves_magic((uint8_t)sq, occ) & line)) & occ;
+}
+static inline int See(const GameState& st, int from, int to) {
+    const Bitboards& b = st.bitboards;
+    const uint64_t white = b.whitePawns | b.whiteKnights | b.whiteBishops | b.whiteRooks | b.whiteQueens | b.whiteKing;
+    const uint64_t black = b.blackPawns | b.blackKnights | b.blackBishops | b.blackRooks | b.blackQueens | b.blackKing;
+    uint64_t occ = white | black;
+    const int victimVal = PieceValueAt(st, (uint8_t)to);           // 0 = empty square
+    const int attackerVal = PieceValueAt(st, (uint8_t)from);
+    int gain[40], d = 0;
+    gain[0] = victimVal ? victimVal : 100;                         // empty target: en passant
+    if (!victimVal && attackerVal == 100) occ ^= 1ULL << (st.whiteToMove ? to - 8 : to + 8);
+    bool whiteSide = (white >> from) & 1ULL;                       // side making the capture
+    occ ^= 1ULL << from;
+    uint64_t att = AttackersTo(b, to, occ);
+    int lastVal = attackerVal;
+    while (true) {
+        whiteSide = !whiteSide;                                     // the other side may recapture
+        const uint64_t mine = att & (whiteSide ? white : black) & occ;
+        if (!mine) break;
+        int type = 0; uint64_t pick = 0;
+        const uint64_t sets[6] = { whiteSide ? b.whitePawns : b.blackPawns, whiteSide ? b.whiteKnights : b.blackKnights,
+                                   whiteSide ? b.whiteBishops : b.blackBishops, whiteSide ? b.whiteRooks : b.blackRooks,
+                                   whiteSide ? b.whiteQueens : b.blackQueens, whiteSide ? b.whiteKing : b.blackKing };
+        for (type = 0; type < 6; ++type) if (mine & sets[type]) { pick = mine & sets[type]; break; }
+        ++d;
+        gain[d] = lastVal - gain[d - 1];                            // value if this recapture happens
+        if (std::max(-gain[d - 1], gain[d]) < 0 || d >= 38) break;  // neither side wants to go on
+        if (type == 5 && (att & (whiteSide ? black : white) & occ & ~pick)) { --d; break; }   // king can't recapture into a defended square
+        occ ^= pick & (0 - pick);                                   // remove the cheapest attacker (lowest bit of that type)
+        att = AttackersTo(b, to, occ);                              // sliders behind it may now see the square
+        lastVal = SEE_VALUE[type];
+    }
+    while (d > 0) { gain[d - 1] = -std::max(-gain[d - 1], gain[d]); --d; }
+    return gain[0];
+}
+
 // Order moves: table move, captures (most valuable victim, least valuable attacker), queen
 // promotions, killer moves, history; under-promotions last.
-static inline void OrderMoves(const GameState &st, int depth, std::vector<std::pair<int,int>> &moves,
-                              int ttFrom, int ttTo) {
+static inline void OrderMoves(const GameState& st, int depth, std::vector<std::pair<int, int>>& moves,
+                                int ttFrom, int ttTo, int counterMove = -1) {
     const Bitboards &bb = st.bitboards;
     uint64_t pawns = bb.whitePawns | bb.blackPawns;
     // Scores in a fixed array on the stack, at the same index as their move (a position has at most
@@ -76,9 +128,15 @@ static inline void OrderMoves(const GameState &st, int depth, std::vector<std::p
         int score;
         if (from == ttFrom && to == ttTo) score = 10000000;
         else if (to != toSq) score = -1000000;                      // under-promotion
-        else if (victim) score = 1000000 + victim * 10 - PieceValueAt(st, (uint8_t)from) / 10;
+        else if (victim) {
+            const int attackerVal = PieceValueAt(st, (uint8_t)from);
+            score = 1000000 + victim * 10 - attackerVal / 10;
+            // a bigger piece takes a smaller one: does it lose material? Then after the quiet moves
+            if (attackerVal > victim && See(st, from, toSq) < 0) score = -500000 + victim * 10 - attackerVal / 10;
+        }
         else if (isPawn && (toSq >= 56 || toSq <= 7)) score = 900000; // queen promotion
         else if (IsKillerMove(depth, from, toSq)) score = 800000;
+        else if (counterMove >= 0 && from * 64 + toSq == counterMove) score = 750000;
         else score = std::min(GetHistoryScore(from, toSq), 700000);
         scores[i] = score;
     }
@@ -193,7 +251,8 @@ static GameState MakeNullMove(const GameState& st) {
 }
 
 // Minimax with alpha-beta pruning: returns score from White's perspective
-static int Minimax(const GameState& st, int depth, int alpha, int beta, bool allowNull = true) {
+// prevMove: the move that led to this position (from*64+to), -1 = none/unknown (root, after a null move)
+static int Minimax(const GameState& st, int depth, int alpha, int beta, bool allowNull = true, int prevMove = -1) {
     if (SearchTimeUp()) return 0; // out of time: value is discarded by the caller
 
     // Draws by rule come first, so a stored table score can never hide them
@@ -246,7 +305,8 @@ static int Minimax(const GameState& st, int depth, int alpha, int beta, bool all
         if (TTEnabled()) TTStore(st, depth, ret, TT_EXACT, -1, -1);
         return ret;
     }
-    OrderMoves(st, depth, moves, ttFrom, ttTo);
+    const int counterMove = (prevMove >= 0) ? counterMoves[prevMove] - 1 : -1;
+    OrderMoves(st, depth, moves, ttFrom, ttTo, counterMove);
 
     const bool maximizing = st.whiteToMove;
     const uint64_t occ = st.bitboards.whitePawns | st.bitboards.whiteKnights | st.bitboards.whiteBishops |
@@ -258,6 +318,7 @@ static int Minimax(const GameState& st, int depth, int alpha, int beta, bool all
 
     int moveIndex = 0;
     const bool inCheckNode = IsInCheck(st, st.whiteToMove);
+    int triedQuiet[256]; int nTriedQuiet = 0;   // quiet moves searched so far (for the history penalty)
 
     for (const auto &mv : moves) {
         GameState s2 = st;
@@ -265,6 +326,7 @@ static int Minimax(const GameState& st, int depth, int alpha, int beta, bool all
 
         // (PVS/LMR): facts about this move, used by the null-window search and LMR below
         const int  toSqM      = MoveToSq(mv.second);   // target square 0..63 (promotion bits removed)
+        const int  curMove = mv.first * 64 + toSqM;  // this move as from*64+to
         const bool isPawnMove = ((st.bitboards.whitePawns | st.bitboards.blackPawns) >> mv.first) & 1ULL;   // moving piece is a pawn
         const bool isCapture  = ((occ >> toSqM) & 1ULL)                     // a piece stands on the target square
                              || (isPawnMove && ((mv.first ^ toSqM) & 7));    // or en passant: a pawn changes file onto an empty square
@@ -286,26 +348,26 @@ static int Minimax(const GameState& st, int depth, int alpha, int beta, bool all
         int val;
         if (moveIndex == 0) {
             // first move: probably the best, search it normally
-            val = Minimax(s2, depth - 1, alpha, beta);
+            val = Minimax(s2, depth - 1, alpha, beta, true, curMove);
         }
         else if (maximizing) {
             // White: only ask "is this move better than alpha?"
             // - (reduce ? 1 : 0): LMR. A late quiet move (reduce == true) is searched one ply less deep
             // (depth - 2 instead of depth - 1). That is cheap, and usually enough to see it is not better.
-            val = Minimax(s2, depth - 1 - (reduce ? 1 : 0), alpha, alpha + 1);
+            val = Minimax(s2, depth - 1 - (reduce ? 1 : 0), alpha, alpha + 1, true, curMove);
             if (!g_searchAborted && reduce && val > alpha)                         // shallow search says "better"?
-                val = Minimax(s2, depth - 1, alpha, alpha + 1);                    //   check it at full depth
+                val = Minimax(s2, depth - 1, alpha, alpha + 1, true, curMove);                    //   check it at full depth
             if (!g_searchAborted && val > alpha && val < beta)                     // still better: exact score
-                val = Minimax(s2, depth - 1, alpha, beta);
+                val = Minimax(s2, depth - 1, alpha, beta, true, curMove);
         }
         else {
             // Black: only ask "is this move better (lower) than beta?"
             // - (reduce ? 1 : 0): LMR, one ply less deep for a late quiet move (see White above).
-            val = Minimax(s2, depth - 1 - (reduce ? 1 : 0), beta - 1, beta);
+            val = Minimax(s2, depth - 1 - (reduce ? 1 : 0), beta - 1, beta, true, curMove);
             if (!g_searchAborted && reduce && val < beta)                         // shallow search says "better"?
-                val = Minimax(s2, depth - 1, beta - 1, beta);                    //   check it at full depth
+                val = Minimax(s2, depth - 1, beta - 1, beta, true, curMove);                    //   check it at full depth
             if (!g_searchAborted && val > alpha && val < beta)                     // still better: exact score
-                val = Minimax(s2, depth - 1, alpha, beta);
+                val = Minimax(s2, depth - 1, alpha, beta, true, curMove);
         }
         ++moveIndex;
         if (g_searchAborted) return 0; // don't store half-searched results
@@ -317,9 +379,14 @@ static int Minimax(const GameState& st, int depth, int alpha, int beta, bool all
             if (!isCapture) {   // isCapture also counts en passant
                 UpdateKillerMove(depth, mv.first, toSqM);
                 UpdateHistoryScore(mv.first, toSqM, depth);
+                for (int k = 0; k < nTriedQuiet; ++k) {
+                    PenalizeHistoryScore(triedQuiet[k] >> 6, triedQuiet[k] & 63, depth);
+                }
+                if (prevMove >= 0) counterMoves[prevMove] = curMove + 1;
             }
             break;
         }
+        if (!isCapture && !isPromo && nTriedQuiet < 256) triedQuiet[nTriedQuiet++] = curMove;
     }
 
     if (TTEnabled()) {

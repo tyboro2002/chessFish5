@@ -22,7 +22,7 @@ struct Engine {
     std::string label = "";    // optional readable description for the viewer
     std::string options = "";  // optional UCI options, e.g. "Hash=32" (separate with ;)
 };
-inline const Engine ENGINE = { "v11", "v11", "Time management + no depth cap" };
+inline const Engine ENGINE = { "v12", "v12", "Time management: more moves expected early" };
 
 // --- The opponents ------------------------------------------------------------------------------
 // Engines with a published CCRL Blitz (2'+1") rating. Each one is downloaded from GitHub at its
@@ -47,7 +47,9 @@ struct Opponent {
 inline const std::vector<Opponent> OPPONENTS = {
     { "Stash 15.3",     2172, "https://github.com/mhouppin/stash-bot", "v15.3",   "cd src && make -j4 ARCH=x86-64-modern EXE=stash", "src/stash" },
     { "Stash 17.0",     2296, "https://github.com/mhouppin/stash-bot", "v17.0",   "cd src && make -j4 ARCH=x86-64-modern EXE=stash", "src/stash" },
-    { "Cinnamon 2.4",   2323, "https://github.com/gekomad/Cinnamon",   "v2.4",    "cd src && make -j4 cinnamon64-modern", "src/cinnamon" },
+    { "Drofa 2.0.0",    2419, "https://github.com/justNo4b/Drofa",    "2.0.0",   "make -j4", "Drofa_dev" },   // fixed 250 MB hash (no Hash option)
+    // Cinnamon 2.4 hangs on its first move at 60s (15 of 16 time losses there): replaced by Drofa
+    { "Cinnamon 2.4",   2323, "https://github.com/gekomad/Cinnamon",   "v2.4",    "cd src && make -j4 cinnamon64-modern", "src/cinnamon", false },
     { "Stash 19.0",     2472, "https://github.com/mhouppin/stash-bot", "v19.0",   "cd src && make -j4 ARCH=x86-64-modern EXE=stash", "src/stash" },
     { "Stash 20.0.1",   2510, "https://github.com/mhouppin/stash-bot", "v20.0.1", "cd src && make -j4 ARCH=x86-64-modern EXE=stash", "src/stash" },
     { "WyldChess 1.51", 2602, "https://github.com/Mk-Chan/WyldChess",  "v1.51",   "cd src && make -j4", "src/wyldchess" },
@@ -87,7 +89,7 @@ inline constexpr int GAMES_PER_OPPONENT = 100;
 inline constexpr int CONCURRENCY = 4;
 
 // Hash table size (MB) given to every engine that has a Hash option, yours included.
-inline constexpr int HASH_MB = 16;
+inline constexpr int HASH_MB = 256;   // CCRL Blitz rule: 128 or 256 MB, the same for all engines
 
 // A game that reaches this many half-moves is scored as a draw.
 inline constexpr int MAX_PLIES = 400;

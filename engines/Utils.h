@@ -130,9 +130,13 @@ static int killerMoves[MAX_KILLER_DEPTH][2] = {};
 // History heuristic: how often a quiet move caused a cutoff, weighted by depth
 static int historyScores[64][64] = {}; // [from][to]
 
+// Countermove: per previous move (from*64+to), the quiet move that refuted it last time (from*64+to+1, 0 = none)
+static int counterMoves[64 * 64] = {};
+
 static inline void ResetSearchHeuristics() {
     std::memset(killerMoves, 0, sizeof(killerMoves));
     std::memset(historyScores, 0, sizeof(historyScores));
+    std::memset(counterMoves, 0, sizeof(counterMoves));
 }
 
 static inline int KillerCode(int from, int to) { return from * 256 + to + 1; }
@@ -154,6 +158,13 @@ static inline void UpdateKillerMove(int depth, int from, int to) {
 
 static inline int GetHistoryScore(int from, int to) {
     return historyScores[from][to];
+}
+
+// History penalty: a quiet move that was tried before the move that caused a cutoff did not work here
+static inline void PenalizeHistoryScore(int from, int to, int depth) {
+    historyScores[from][to] -= depth * depth;
+    if (historyScores[from][to] < -(1 << 20))
+        for (auto& row : historyScores) for (int& h : row) h /= 2;
 }
 
 static inline void UpdateHistoryScore(int from, int to, int depth) {

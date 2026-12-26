@@ -43,11 +43,12 @@ struct Version {
 // With 3 or more versions the end of the run also shows a ranking: one Elo per version from all
 // matches together (comparetest/viewer.html shows it too).
 enum class Mode { Gauntlet, RoundRobin };
-inline constexpr Mode MODE = Mode::RoundRobin;
+inline constexpr Mode MODE = Mode::Gauntlet;
 
 //   { name, ref, label, options }   - label and options are optional: { "v7", "v7" } works too
 inline const std::vector<Version> VERSIONS = {
-    //{ "dev", "", "2nd repetition = draw" },                 // the code in your folder right now
+    { "dev", "", "Move ordering: history penalty, countermove, SEE" },   // the code in your folder right now
+    // { "v12", "v12", "Expect more moves" },    // only increases for games with a clock here its fixed movetime saving time in one doesnt help for another
     // { "v11", "v11", "Time management + no depth cap" },    // only increases for games with a clock here its fixed movetime saving time in one doesnt help for another
     { "v10", "v10", "twofold repetition" },
     { "v9", "v9", "Speed: 2.5x faster search" },
@@ -126,7 +127,7 @@ inline constexpr double SPRT_BETA = 0.05;  // chance to miss a real improvement 
 // Subfolder of comparetest/results for this bench. Use a new name to keep a bench separate
 // (e.g. "2026-12-22 pp vs old versions"), or the same name to continue and add to an earlier one.
 // "" = the results folder itself. Load that folder's files into viewer.html to see the bench.
-inline const std::string RUN_FOLDER = "general_compares_64"; //"general_compares";
+inline const std::string RUN_FOLDER = "v13 bench"; //"general_compares_64"; //"general_compares";
 
 // Every game is written to
 //   comparetest/results/<RUN_FOLDER>/<time control>/<name>@<commit>-vs-<name>@<commit>_games.txt
