@@ -109,6 +109,23 @@ target_compile_definitions(ChessFishCompareTest PRIVATE
     COMPARETEST_PROJECT_DIR="${CMAKE_SOURCE_DIR}"
     COMPARETEST_RESULTS_DIR="${CMAKE_SOURCE_DIR}/comparetest/results")
 
+# CCRL test: your engine against engines with a known CCRL Blitz rating, with a real clock;
+# estimates its CCRL Blitz rating. Settings are in ccrltest/settings.hpp; the opponents are
+# downloaded from GitHub and built by ccrltest/build_opponents.sh the first time. Results go to
+# ccrltest/results (open ccrltest/viewer.html to see them). Like the compare test, ref "" uses the
+# ChessFish5UCI built from this code, so building this target always builds that first.
+add_executable(ChessFishCCRLTest ccrltest/CcrlTest.cpp)
+target_compile_options(ChessFishCCRLTest PRIVATE
+    $<$<CONFIG:Release>:-O3>
+    $<$<CONFIG:RelWithDebInfo>:-O3>
+)
+target_link_libraries(ChessFishCCRLTest Threads::Threads)
+add_dependencies(ChessFishCCRLTest ChessFish5UCI)
+target_compile_definitions(ChessFishCCRLTest PRIVATE
+    CCRLTEST_CURRENT_ENGINE="$<TARGET_FILE:ChessFish5UCI>"
+    CCRLTEST_PROJECT_DIR="${CMAKE_SOURCE_DIR}"
+    CCRLTEST_RESULTS_DIR="${CMAKE_SOURCE_DIR}/ccrltest/results")
+
 # Move-generation tests (perft, unique root moves, side flips, HasAnyLegalMove) without the GUI.
 # Run: ChessFishTests  (exit code 0 = all passed), or `ctest` in the build folder.
 add_executable(ChessFishTests tests/main_tests.cpp)

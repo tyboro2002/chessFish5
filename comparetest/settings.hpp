@@ -48,6 +48,7 @@ inline constexpr Mode MODE = Mode::RoundRobin;
 //   { name, ref, label, options }   - label and options are optional: { "v7", "v7" } works too
 inline const std::vector<Version> VERSIONS = {
     //{ "dev", "", "2nd repetition = draw" },                 // the code in your folder right now
+    // { "v11", "v11", "Time management + no depth cap" },    // only increases for games with a clock here its fixed movetime saving time in one doesnt help for another
     { "v10", "v10", "twofold repetition" },
     { "v9", "v9", "Speed: 2.5x faster search" },
     { "v8", "v8", "PVS + LMR" },
@@ -74,7 +75,7 @@ struct TimeControl {
     int maxGames = 0;   // games per match at this time control; 0 = GAMES
 };
 
-inline const int TIME_CONTROL_GAMES = 300; // 1000;
+inline const int TIME_CONTROL_GAMES = 500; // 1000;
 
 inline const std::vector<TimeControl> TIME_CONTROLS = {
     { 100, 0, TIME_CONTROL_GAMES },   // 100 ms per move, at most TIME_CONTROL_GAMES games per match

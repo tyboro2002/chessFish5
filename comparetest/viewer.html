@@ -203,6 +203,7 @@ td.n{text-align:end;font-variant-numeric:tabular-nums}
 .board{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));grid-template-rows:repeat(8,minmax(0,1fr));aspect-ratio:1;border:2px solid var(--ink);border-radius:2px;overflow:hidden;container-type:inline-size}
 .board div{display:flex;align-items:center;justify-content:center;font-size:10cqw;line-height:1;position:relative;user-select:none}
 .board .l{background:var(--lsq)}.board .d{background:var(--dsq)}
+.board small{position:absolute;font-size:10px;line-height:1;opacity:.7;z-index:1;color:#000;pointer-events:none}
 .board .h::after{content:"";position:absolute;inset:0;background:var(--hl)}
 .board span{position:relative;z-index:1}
 .board .w{color:#fff;text-shadow:0 0 2px #000,0 0 1px #000,0 0 1px #000}.board .b{color:#000}
@@ -2666,7 +2667,8 @@ function drawBoard() {
  for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
   const i = flip ? (7 - r) * 8 + (7 - c) : r * 8 + c, p = pos[i], row = Math.floor(i / 8), col = i % 8;
   const cls = ((row + col) % 2 ? 'd' : 'l') + (hl.includes(i) ? ' h' : '');
-  html += `<div class="${cls}">${p !== '.' ? `<span class="${p === p.toUpperCase() ? 'w' : 'b'}">${GLYPH[p.toLowerCase()]}</span>` : ''}</div>`;
+  const lab = (c === 0 ? `<small style="top:2px;left:3px">${8 - row}</small>` : '') + (r === 7 ? `<small style="bottom:2px;right:3px">${'abcdefgh'[col]}</small>` : ''); // rank numbers on the left, file letters at the bottom
+  html += `<div class="${cls}">${p !== '.' ? `<span class="${p === p.toUpperCase() ? 'w' : 'b'}">${GLYPH[p.toLowerCase()]}</span>` : ''}${lab}</div>`;
  }
  $('board').innerHTML = html;
  const top = flip ? [g.white, 'white'] : [g.black, 'black'], bot = flip ? [g.black, 'black'] : [g.white, 'white'];
@@ -2676,7 +2678,7 @@ function drawBoard() {
  $('botName').innerHTML = `${who(bot[0], bot[1])}<small>move ${Math.ceil(ply / 2)} of ${Math.ceil(g.moves.length / 2)}${ply === g.moves.length ? ' · ' + esc(g.reason) : ''}</small>`;
  document.querySelectorAll('#moves span').forEach(s => s.classList.toggle('cur', +s.dataset.p === ply));
  evalView.draw(); drawMat();
- const cur = document.querySelector('#moves span.cur'); if (cur) cur.scrollIntoView({ block: 'nearest' });
+ const cur = document.querySelector('#moves span.cur'); if (cur) { const box = $('moves'), r = cur.getBoundingClientRect(), b = box.getBoundingClientRect(); if (r.top < b.top) box.scrollTop -= b.top - r.top + 4; else if (r.bottom > b.bottom) box.scrollTop += r.bottom - b.bottom + 4; } // scroll only the move list, not the page;
 }
 const go = p => { if (!selGame) return; ply = Math.max(0, Math.min(positions.length - 1, p)); drawBoard(); };
 $('bStart').onclick = () => go(0); $('bPrev').onclick = () => go(ply - 1); $('bNext').onclick = () => go(ply + 1); $('bEnd').onclick = () => go(1e9);

@@ -15,3 +15,7 @@ docs/pdf/
 
 # timing benchmark results (each run, per computer)
 timing/results/
+
+# CCRL test: results and the downloaded/built opponent engines
+ccrltest/results/
+ccrltest/engines/
