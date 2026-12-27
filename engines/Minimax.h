@@ -10,13 +10,15 @@
 #include <tuple>
 #include <chrono>
 #include <atomic>
+#include <cmath>
 #include "../Board.h"
 #include "../move_generation/General.h"
 #include "../moving/General.h"
 #include "Utils.h"
 #include "TranspositionTable.h" // moved TT handling to separate file
 
-static constexpr int NULL_MOVE_R = 2;    // how many plies less deep after a null move
+static constexpr int RFP_MARGIN = 80;      // reverse futility: centipawns per remaining ply
+static constexpr int RFP_MAX_DEPTH = 6;    // only at this depth or less
 
 // ---- Search time control ----
 // When g_searchUseDeadline is set, the search checks the clock every 16 nodes and stops as soon
@@ -182,6 +184,17 @@ struct ScopedMoveList {
     }
 };
 
+// LMR table: reduction in plies for a quiet move at this depth and move number (log formula)
+struct LmrTable {
+    int r[64][256];
+    LmrTable() {
+        for (int d = 0; d < 64; ++d)
+            for (int m = 0; m < 256; ++m)
+                r[d][m] = (d < 1 || m < 1) ? 0 : (int)(0.75 + std::log((double)d) * std::log((double)m) / 2.25);
+    }
+};
+static const LmrTable LMR_TABLE;
+
 // ---- Quiescence search ----
 // At the depth limit, keep searching captures and promotions until the position is quiet.
 // The side to move may "stand pat" (decline all captures) unless it is in check; in check
@@ -224,6 +237,10 @@ static int Quiescence(const GameState &st, int alpha, int beta, int qply = 0) {
             bool capture = PieceValueAt(st, (uint8_t)toSq) != 0 || (isPawn && ((mv.first ^ toSq) & 7));
             bool queenPromo = isPawn && (toSq >= 56 || toSq <= 7) && mv.second == toSq;
             if (!capture && !queenPromo) continue;
+            if (capture && !queenPromo) {   // a capture that loses material can't help here
+                const int victimV = PieceValueAt(st, (uint8_t)toSq);
+                if (PieceValueAt(st, (uint8_t)mv.first) > victimV && victimV && See(st, mv.first, toSq) < 0) continue;
+            }
         }
         GameState s2 = st;
         MovePiece(s2, mv.first, mv.second);
@@ -267,7 +284,15 @@ static int Minimax(const GameState& st, int depth, int alpha, int beta, bool all
 
     // Leaf: keep searching captures until the position is quiet (also finds mates when in check)
     if (depth <= 0) return Quiescence(st, alpha, beta);
+    const bool pvNode = beta - alpha > 1;   // PV node: full window. Others only ask yes/no and can be pruned harder
+    const bool inCheckHere = IsInCheck(st, st.whiteToMove);
+    const int staticEval = inCheckHere ? 0 : EvaluateMaterial(st);   // static evaluation (white's view)
 
+    // Reverse futility pruning: far past the bound at low depth -> a real search won't come back
+    if (!pvNode && !inCheckHere && depth <= RFP_MAX_DEPTH && std::abs(beta) < MATE_THRESHOLD && std::abs(alpha) < MATE_THRESHOLD) {
+        const int margin = RFP_MARGIN * depth;
+        if (st.whiteToMove ? staticEval - margin >= beta : staticEval + margin <= alpha) return staticEval;
+    }
     // Null-move pruning: if passing is still good enough, a real move will be too
     // Only when it is safe:
     //  - not in check (passing while in check is illegal: the king would be captured)
@@ -278,19 +303,21 @@ static int Minimax(const GameState& st, int depth, int alpha, int beta, bool all
     const uint64_t sidePieces = st.whiteToMove
         ? (nb.whiteKnights | nb.whiteBishops | nb.whiteRooks | nb.whiteQueens)
         : (nb.blackKnights | nb.blackBishops | nb.blackRooks | nb.blackQueens);
-    if (allowNull && depth >= 3 && sidePieces != 0 && !IsInCheck(st, st.whiteToMove)) {
+    const bool nullEvalOk = st.whiteToMove ? staticEval >= beta : staticEval <= alpha;   // already past the bound?
+    const int nullR = 3 + depth / 4;                                                     // deeper search: bigger R
+    if (allowNull && depth >= 3 && sidePieces != 0 && nullEvalOk && !inCheckHere) {
         GameState n = MakeNullMove(st);
         if (st.whiteToMove) {
             if (std::abs(beta) < MATE_THRESHOLD) {
                 // White passed: is White still >= beta? Narrow window beta - 1, beta; no null move right after this one
-                int val = Minimax(n, depth - 1 - NULL_MOVE_R, beta - 1, beta, false);   // window: only "is it >= beta?" matters
+                int val = Minimax(n, std::max(0, depth - 1 - nullR), beta - 1, beta, false);   // window: only "is it >= beta?" matters" matters
                 if (g_searchAborted) return 0;      // out of time: value is discarded by the caller
                 if (val >= beta) return beta;       // even after passing White is too good: cutoff
             }
         } else {
             if (std::abs(alpha) < MATE_THRESHOLD) {
                 // Black passed: is Black still <= alpha? Narrow window alpha, alpha + 1; no null move right after this one
-                int val = Minimax(n, depth - 1 - NULL_MOVE_R, alpha, alpha + 1, false); // window: only "is it <= alpha?" matters
+                int val = Minimax(n, std::max(0, depth - 1 - nullR), alpha, alpha + 1, false); // window: only "is it <= alpha?" matters
                 if (g_searchAborted) return 0;      // out of time: value is discarded by the caller
                 if (val <= alpha) return alpha;     // even after passing Black is too good: cutoff
             }
@@ -333,11 +360,25 @@ static int Minimax(const GameState& st, int depth, int alpha, int beta, bool all
         const bool isPromo    = isPawnMove && (toSqM >= 56 || toSqM <= 7);   // a pawn reaches the last rank
         const bool givesCheck = IsInCheck(s2, s2.whiteToMove);              // after the move: is the opponent (now to move) in check?
 
+        // Late move pruning: at low depth, quiet moves late in the list are skipped
+        if (!pvNode && !inCheckNode && depth <= 4 && moveIndex >= 3 + depth * depth
+            && !isCapture && !isPromo && !givesCheck && std::abs(best) < MATE_THRESHOLD) {
+            if (nTriedQuiet < 256) triedQuiet[nTriedQuiet++] = curMove;   // still counts as a tried quiet move
+            continue;
+        }
+
         // LMR (late move reductions): late, quiet moves rarely turn out best, so their null-window
         // search below goes one ply less deep. Never for the first moves, captures, promotions,
         // pawn moves, checks, killer moves or moves with a good history, and never when in check.
-        const bool reduce = depth >= 3 && moveIndex >= 4 && !inCheckNode && !isCapture && !isPromo && !isPawnMove
-                         && !givesCheck && !IsKillerMove(depth, mv.first, toSqM) && GetHistoryScore(mv.first, toSqM) <= 0;
+        int lmrR = 0;   // LMR: how many plies less deep for this move
+        if (depth >= 3 && moveIndex >= (pvNode ? 3 : 2) && !inCheckNode && !isCapture && !isPromo && !givesCheck) {
+            lmrR = LMR_TABLE.r[std::min(depth, 63)][std::min(moveIndex, 255)];
+            if (!pvNode) ++lmrR;                                          // yes/no node: reduce more
+            if (IsKillerMove(depth, mv.first, toSqM)) --lmrR;             // killer: reduce less
+            if (GetHistoryScore(mv.first, toSqM) > 0) --lmrR;             // good history: reduce less
+            lmrR = std::max(0, std::min(lmrR, depth - 2));                // at least 1 ply left
+        }
+        const bool reduce = lmrR > 0;
 
         // PVS (principal variation search): the first move is usually the best (move ordering),
         // so search it normally. For every other move only ask a yes/no question with a window
@@ -352,9 +393,9 @@ static int Minimax(const GameState& st, int depth, int alpha, int beta, bool all
         }
         else if (maximizing) {
             // White: only ask "is this move better than alpha?"
-            // - (reduce ? 1 : 0): LMR. A late quiet move (reduce == true) is searched one ply less deep
+            // - LMR. A late quiet move (reduce == true) is searched (one) ply less deep
             // (depth - 2 instead of depth - 1). That is cheap, and usually enough to see it is not better.
-            val = Minimax(s2, depth - 1 - (reduce ? 1 : 0), alpha, alpha + 1, true, curMove);
+            val = Minimax(s2, depth - 1 - lmrR, alpha, alpha + 1, true, curMove);
             if (!g_searchAborted && reduce && val > alpha)                         // shallow search says "better"?
                 val = Minimax(s2, depth - 1, alpha, alpha + 1, true, curMove);                    //   check it at full depth
             if (!g_searchAborted && val > alpha && val < beta)                     // still better: exact score
@@ -362,8 +403,8 @@ static int Minimax(const GameState& st, int depth, int alpha, int beta, bool all
         }
         else {
             // Black: only ask "is this move better (lower) than beta?"
-            // - (reduce ? 1 : 0): LMR, one ply less deep for a late quiet move (see White above).
-            val = Minimax(s2, depth - 1 - (reduce ? 1 : 0), beta - 1, beta, true, curMove);
+            // - LMR, one ply less deep for a late quiet move (see White above).
+            val = Minimax(s2, depth - 1 - lmrR, beta - 1, beta, true, curMove);
             if (!g_searchAborted && reduce && val < beta)                         // shallow search says "better"?
                 val = Minimax(s2, depth - 1, beta - 1, beta, true, curMove);                    //   check it at full depth
             if (!g_searchAborted && val > alpha && val < beta)                     // still better: exact score

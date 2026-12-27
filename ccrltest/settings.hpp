@@ -22,7 +22,7 @@ struct Engine {
     std::string label = "";    // optional readable description for the viewer
     std::string options = "";  // optional UCI options, e.g. "Hash=32" (separate with ;)
 };
-inline const Engine ENGINE = { "v12", "v12", "Time management: more moves expected early" };
+inline const Engine ENGINE = { "v14-dev", "", "Pruning: log LMR, null move R=3+d/4, RFP, LMP, qsearch SEE" };
 
 // --- The opponents ------------------------------------------------------------------------------
 // Engines with a published CCRL Blitz (2'+1") rating. Each one is downloaded from GitHub at its
@@ -45,14 +45,16 @@ struct Opponent {
 
 // Ratings read from the CCRL Blitz list ("all versions") on 2026-12-26.
 inline const std::vector<Opponent> OPPONENTS = {
-    { "Stash 15.3",     2172, "https://github.com/mhouppin/stash-bot", "v15.3",   "cd src && make -j4 ARCH=x86-64-modern EXE=stash", "src/stash" },
-    { "Stash 17.0",     2296, "https://github.com/mhouppin/stash-bot", "v17.0",   "cd src && make -j4 ARCH=x86-64-modern EXE=stash", "src/stash" },
+    { "Stash 15.3",     2172, "https://github.com/mhouppin/stash-bot", "v15.3",   "cd src && make -j4 ARCH=x86-64-modern EXE=stash", "src/stash", false }, // elo to low in compare with mine
+    { "Stash 17.0",     2296, "https://github.com/mhouppin/stash-bot", "v17.0",   "cd src && make -j4 ARCH=x86-64-modern EXE=stash", "src/stash" , false},  // elo to low in compare with mine
     { "Drofa 2.0.0",    2419, "https://github.com/justNo4b/Drofa",    "2.0.0",   "make -j4", "Drofa_dev" },   // fixed 250 MB hash (no Hash option)
     // Cinnamon 2.4 hangs on its first move at 60s (15 of 16 time losses there): replaced by Drofa
     { "Cinnamon 2.4",   2323, "https://github.com/gekomad/Cinnamon",   "v2.4",    "cd src && make -j4 cinnamon64-modern", "src/cinnamon", false },
     { "Stash 19.0",     2472, "https://github.com/mhouppin/stash-bot", "v19.0",   "cd src && make -j4 ARCH=x86-64-modern EXE=stash", "src/stash" },
     { "Stash 20.0.1",   2510, "https://github.com/mhouppin/stash-bot", "v20.0.1", "cd src && make -j4 ARCH=x86-64-modern EXE=stash", "src/stash" },
     { "WyldChess 1.51", 2602, "https://github.com/Mk-Chan/WyldChess",  "v1.51",   "cd src && make -j4", "src/wyldchess" },
+    { "Stash 21.0",     2713, "https://github.com/mhouppin/stash-bot", "v21.0",   "cd src && make -j4 ARCH=x86-64-modern EXE=stash", "src/stash" },
+    { "Belette 3.0.0",  2804, "https://github.com/vincentbab/Belette",  "v3.0.0",  "make -j4 release", "build/Release/bin/belette" },
     // These two need extra compilers in WSL (Go / Rust). Install them first, then set enabled to true.
     { "Blunder 8.5.5",  2662, "https://github.com/algerbrex/blunder",  "v8.5.5",  "go build -o blunder ./blunder", "blunder", false },
     { "Tantabus 2.0.0", 2553, "https://github.com/analog-hors/tantabus", "v2.0.0", "cargo build --release -p tantabus-uci", "target/release/tantabus-uci", false },
@@ -69,7 +71,8 @@ struct Clock {
 };
 inline const std::vector<Clock> TIME_CONTROLS = {
     { 10000, 100 },
-    { 60000, 500 },       // 6x longer: closer to CCRL's conditions, but 6x the waiting
+    //{ 60000, 500 },       // 6x longer: closer to CCRL's conditions, but 6x the waiting
+    
     //{ 120000, 1000 },   // CCRL Blitz: 2 min + 1 s
     //{ 450000, 5000 },   // CCRL 40/15 list's 15 min + 10 s, halved for this faster laptop
 };
