@@ -20,6 +20,9 @@
 static constexpr int RFP_MARGIN = 80;      // reverse futility: centipawns per remaining ply
 static constexpr int RFP_MAX_DEPTH = 6;    // only at this depth or less
 
+static constexpr int ASP_DELTA = 25;      // aspiration window: +- centipawns around the previous score
+static constexpr int ASP_MIN_DEPTH = 5;   // only from this depth on (the first iterations are unstable)
+
 // ---- Search time control ----
 // When g_searchUseDeadline is set, the search checks the clock every 16 nodes and stops as soon
 // as the deadline passes (g_searchAborted). Results of an aborted search are thrown away.
@@ -453,7 +456,8 @@ static int ScoreFromSide(const GameState &st, int depth) {
 // If the time limit runs out, returns the best move among the moves searched completely
 // (and sets *outPartial), or {-1,-1} if not even the first move finished.
 static std::pair<int,int> MinimaxChooseMove(const GameState &st, int depth, int *outScore = nullptr,
-                                            std::pair<int,int> firstMove = {-1, -1}, bool *outPartial = nullptr) {
+            std::pair<int, int> firstMove = { -1, -1 }, bool* outPartial = nullptr,
+            int lo = -(std::numeric_limits<int>::max() / 4), int hi = std::numeric_limits<int>::max() / 4) {
 	const int INF = std::numeric_limits<int>::max() / 4;
 	g_searchAborted = false;
 	if (outPartial) *outPartial = false;
@@ -464,7 +468,7 @@ static std::pair<int,int> MinimaxChooseMove(const GameState &st, int depth, int 
 	OrderMoves(st, depth, moves, firstMove.first, firstMove.second);
 
 	const bool white = st.whiteToMove;
-	int bestScore = -INF;
+	int bestScore = lo;
 	std::pair<int,int> best = {-1, -1};
 	for (const auto &mv : moves) {
 		GameState s2 = st;
@@ -474,15 +478,15 @@ static std::pair<int,int> MinimaxChooseMove(const GameState &st, int depth, int 
 		// (a window of width 1) and is searched again with a full window only if the answer is yes.
 		int whiteScore;
 		if (best.first == -1) {
-			whiteScore = Minimax(s2, depth - 1, -INF, INF);
+            whiteScore = white ? Minimax(s2, depth - 1, lo, hi) : Minimax(s2, depth - 1, -hi, -lo);
 		} else if (white) {
 			whiteScore = Minimax(s2, depth - 1, bestScore, bestScore + 1);       // above bestScore?
 			if (!g_searchAborted && whiteScore > bestScore)
-				whiteScore = Minimax(s2, depth - 1, bestScore, INF);             // yes: its real score
+				whiteScore = Minimax(s2, depth - 1, bestScore, hi);             // yes: its real score
 		} else {
 			whiteScore = Minimax(s2, depth - 1, -bestScore - 1, -bestScore);     // below -bestScore (White's view)?
 			if (!g_searchAborted && whiteScore < -bestScore)
-				whiteScore = Minimax(s2, depth - 1, -INF, -bestScore);           // yes: its real score
+				whiteScore = Minimax(s2, depth - 1, -hi, -bestScore);           // yes: its real score
 		}
 		if (g_searchAborted) {
 			if (best.first == -1) return {-1, -1};
@@ -493,6 +497,7 @@ static std::pair<int,int> MinimaxChooseMove(const GameState &st, int depth, int 
 		if (valForMover > bestScore) {
 			bestScore = valForMover;
 			best = mv;
+            if (bestScore >= hi) break;          // fail high: above the aspiration window
 		}
 	}
 
@@ -530,7 +535,30 @@ static std::pair<int,int> MinimaxChooseMoveIterative(const GameState &st, int ma
 	for (int depth = 1; depth <= maxDepth; ++depth) {
 		int score = 0;
 		bool partial = false;
-		std::pair<int,int> move = MinimaxChooseMove(st, depth, &score, bestMove, &partial);
+        // Aspiration window: bet that this depth's score lies close to the previous depth's score,
+        // and search with a narrow window (prevScore - delta, prevScore + delta). Inside it alpha-beta
+        // cuts off more, so the depth finishes faster. If the bet is wrong, widen and search again.
+        std::pair<int, int> move;
+        if (depth >= ASP_MIN_DEPTH && std::abs(prevScore) < MATE_THRESHOLD) {   // not at low depth (scores still jump) or near mate
+            const int FULL = std::numeric_limits<int>::max() / 4;   // "infinity", the same value the search uses
+            int delta = ASP_DELTA;                                   // half the window width; doubles after every miss
+            int lo = prevScore - delta, hi = prevScore + delta;     // e.g. previous score 40 -> window (15, 65)
+            std::pair<int, int> first = bestMove;                    // search the previous best move first
+            while (true) {                                           // search this depth until the score fits the window
+                move = MinimaxChooseMove(st, depth, &score, first, &partial, lo, hi);
+                if (move.first == -1 || partial) break;              // no move, or out of time: handled below as before
+                if (score <= lo && lo > -FULL) {             // fail low: every move is <= lo, the real score is lower
+                    delta *= 2; lo = delta > 1000 ? -FULL : score - delta;   // widen downwards (past 1000: no lower limit)
+                }
+                else if (score >= hi && hi < FULL) {       // fail high: a move is >= hi, the real score is higher
+                    delta *= 2; hi = delta > 1000 ? FULL : score + delta; first = move;   // widen upwards, try that move first
+                }
+                else break;                                // inside the window: the score is exact, done
+            }
+        }
+        else {
+            move = MinimaxChooseMove(st, depth, &score, bestMove, &partial);   // full window, as before
+        }
 		if (move.first == -1) break; // no legal moves, or out of time before the first move finished
 		bestMove = move;
 		if (partial) break;          // out of time partway through this depth
