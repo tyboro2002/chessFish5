@@ -10,6 +10,7 @@ One PDF guide per part of the project. The PDFs are made from editable sources i
 | `pdf/UCIEngine.pdf` | `src/UCIEngine.html` | ChessFish5UCI: using it (part 1) and how it is built (part 2) |
 | `pdf/Tests.pdf` | `src/Tests.html` | ChessFishTests: every test group and every position it uses |
 | `pdf/Timing.pdf` | `src/Timing.html` | ChessFishTiming, its settings and noise, timing versions, and `timing/viewer.html` |
+| `pdf/NNUE.pdf` | `src/NNUE.html` | the NNUE evaluation: how it works (part 1) and ChessFish5's implementation, file format and roadmap (part 2) |
 
 ## Changing a guide
 

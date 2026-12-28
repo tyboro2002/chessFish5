@@ -1,4 +1,8 @@
 #pragma once
+#include <cmath>               // std::fabs
+#include <cstring>             // std::memcmp
+#include <filesystem>          // temp folder, file size (test T9)
+#include <fstream>             // writing broken files (test T9)
 #include <memory>              // std::make_unique
 #include "State.h"
 #include "Eval.h"              // ColourFlipped (for test T8)
@@ -149,11 +153,170 @@ inline bool RunNnueFeatureTests() {
     return ok;
 }
 
-inline bool RunNnueForwardTests() {
+// ClippedReLU: values below 0 become 0, above 1 become 1, in between stay the same.
+inline bool TestNnueClippedReLU() {
+    bool ok = true;
+    struct Case { float in, expected; };
+    const Case cases[] = { { -1.0f, 0.0f }, { 0.0f, 0.0f }, { 0.5f, 0.5f }, { 1.0f, 1.0f }, { 3.0f, 1.0f } };
+    int passed = 0;
+    for (const Case &c : cases) {
+        const float got = nnue::ClippedReLU(c.in);
+        if (got == c.expected) { ++passed; continue; }
+        std::cout << "  ClippedReLU(" << c.in << "): expected " << c.expected << ", got " << got << "\n";
+        ok = false;
+    }
+    std::cout << "  ClippedReLU: " << passed << " of " << std::size(cases) << " cases correct\n";
+    return ok;
+}
+
+// Accumulate: acc = b1 + the W1 rows of all active features, from each side's view.
+// Hand-made weights on top of Clear: b1[0] = 0.25, W1[8][0] = 0.5, W1[432][1] = 2.0.
+//   White's view: pawn a2 = feature 8 -> acc[0] = 0.25 + 0.5; pawn a7 = feature 432 -> acc[1] = 2.0
+//   Black's view: its own pawn a7 = feature 8 -> acc[0] = 0.75; White's pawn a2 = feature 432 -> acc[1] = 2.0
+//   acc[2] has no weights at all -> 0 (also checks that Clear really cleared everything)
+inline bool TestNnueAccumulate() {
+    bool ok = true;
+    auto net = std::make_unique<nnue::Network>();   // too big for the stack
+    nnue::Clear(*net);
+    net->b1[0] = 0.25f;
+    net->W1[8][0] = 0.5f;
+    net->W1[432][1] = 2.0f;
+    const GameState st = StartPosition();
+    struct View { int perspective; const char *name; };
+    const View views[] = { { nnue::WHITE, "white view" }, { nnue::BLACK, "black view" } };
+    for (const View &v : views) {
+        float acc[nnue::H];
+        nnue::Accumulate(*net, st, v.perspective, acc);
+        const float expected[3] = { 0.75f, 2.0f, 0.0f };
+        for (int j = 0; j < 3; ++j) {
+            if (acc[j] == expected[j]) continue;
+            std::cout << "  Accumulate start position, " << v.name << ": acc[" << j << "] expected "
+                      << expected[j] << ", got " << acc[j] << "\n";
+            ok = false;
+        }
+    }
+    return ok;
+}
+
+// Forward with hand-made weights (T1-T7 from NNUE_TODO.md, plus the last neuron of each half).
+// Every case starts from Clear and sets only a few weights, so the expected output can be worked out by hand.
+// Feature 8 = "own pawn on a2" from the viewer's side: White's a2 pawn from White's view, Black's a7 pawn from Black's view.
+inline bool TestNnueForwardHandWeights() {
+    bool ok = true;
+    using nnue::H;
+    auto net = std::make_unique<nnue::Network>();   // too big for the stack
+    GameState whiteToMove = StartPosition();
+    GameState blackToMove = StartPosition();
+    blackToMove.whiteToMove = false;                // same pieces, Black to move
+    struct Case {
+        const char *what;
+        void (*setWeights)(nnue::Network &);
+        bool blackMoves;
+        float expected;
+    };
+    const Case cases[] = {
+        { "T1 output bias only",                [](nnue::Network &n) { n.b2 = 0.25f; }, false, 0.25f },
+        { "T2 'us' weight, White to move",      [](nnue::Network &n) { n.W1[8][0] = 0.5f; n.W2[0] = 2.0f; }, false, 1.0f },
+        { "T3 'us' weight, Black to move",      [](nnue::Network &n) { n.W1[8][0] = 0.5f; n.W2[0] = 2.0f; }, true, 1.0f },
+        { "T4 'them' weight, White to move",    [](nnue::Network &n) { n.W1[8][0] = 0.5f; n.W2[H] = 2.0f; }, false, 1.0f },
+        { "T5 clipped above 1 (3.0 -> 1.0)",    [](nnue::Network &n) { n.W1[8][0] = 3.0f; n.W2[0] = 2.0f; }, false, 2.0f },
+        { "T6 clipped below 0 (-1.0 -> 0.0)",   [](nnue::Network &n) { n.W1[8][0] = -1.0f; n.W2[0] = 2.0f; }, false, 0.0f },
+        { "T7 b1 goes into both accumulators",  [](nnue::Network &n) { n.b1[5] = 0.3f; n.W2[5] = 1.0f; n.W2[H + 5] = 1.0f; }, false, 0.6f },
+        { "last neuron of the 'us' half",       [](nnue::Network &n) { n.W1[8][H - 1] = 0.5f; n.W2[H - 1] = 2.0f; }, false, 1.0f },
+        { "last neuron of the 'them' half",     [](nnue::Network &n) { n.W1[8][H - 1] = 0.5f; n.W2[2 * H - 1] = 2.0f; }, false, 1.0f },
+    };
+    int passed = 0;
+    for (const Case &c : cases) {
+        nnue::Clear(*net);
+        c.setWeights(*net);
+        const float got = nnue::Forward(*net, c.blackMoves ? blackToMove : whiteToMove);
+        if (std::fabs(got - c.expected) < 1e-5f) { ++passed; continue; }   // floats: allow a tiny rounding difference
+        std::cout << "  Forward " << c.what << ": expected " << c.expected << ", got " << got << "\n";
+        ok = false;
+    }
+    std::cout << "  Forward (hand-made weights): " << passed << " of " << std::size(cases) << " cases correct\n";
+    return ok;
+}
+
+// T8: symmetry. With ANY weights (here random ones), a position and its colour-flipped twin must get the
+// same score for the side to move: the side to move's view of one is exactly the side to move's view of the other.
+// If "us"/"them" were mixed up somewhere, random weights would show it at once.
+inline bool TestNnueSymmetry() {
     bool ok = true;
     auto net = std::make_unique<nnue::Network>();
-    // TODO: T1-T7 with hand-made weights (Clear first, then set the few weights each test needs)
-    // TODO: T8: InitRandom, then Forward(pos) == Forward(ColourFlipped(pos)) for random positions
-    // TODO: T9: Save, Load into a second network, same output; file size 394,764 bytes
+    nnue::InitRandom(*net, 1);
+    long positions = 0, bad = 0;
+    float worst = 0.0f;
+    ForEachRandomPosition(500, 200, [&](const GameState &s) {
+        ++positions;
+        const float a = nnue::Forward(*net, s);
+        const float b = nnue::Forward(*net, ColourFlipped(s));
+        const float diff = std::fabs(a - b);
+        worst = std::max(worst, diff);
+        // Not exactly equal: the same rows are added in a different order, so float rounding can differ slightly.
+        if (diff > 1e-4f && ++bad <= 5)
+            std::cout << "  symmetry: " << a << " vs " << b << " (flipped) in " << ToFen(s) << "\n";
+    });
+    if (bad) { std::cout << "  " << bad << " of " << positions << " positions failed the symmetry test\n"; ok = false; }
+    std::cout << "  symmetry (random net): " << positions - bad << " of " << positions
+              << " random positions correct, largest difference " << worst << "\n";
+    return ok;
+}
+
+// T9: Save and Load. A random network saved and loaded again must be identical, the file must have the
+// documented size, and Load must refuse a file with a wrong header or a file that is too short.
+inline bool TestNnueSaveLoad() {
+    bool ok = true;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path();
+    const std::string good = (dir / "chessfish_nnue_test.bin").string();
+    const std::string badHeader = (dir / "chessfish_nnue_badheader.bin").string();
+    const std::string tooShort = (dir / "chessfish_nnue_short.bin").string();
+    auto a = std::make_unique<nnue::Network>();
+    auto b = std::make_unique<nnue::Network>();
+    nnue::InitRandom(*a, 7);
+    nnue::Clear(*b);
+
+    if (!nnue::Save(*a, good)) { std::cout << "  Save returned false for " << good << "\n"; return false; }
+
+    // 4 (header) + 4 (H) + (768*H + H + 2H + 1) floats * 4 bytes = 394,764 bytes for H = 128
+    const std::uintmax_t expectedSize = 8 + (std::uintmax_t)(nnue::NUM_FEATURES * nnue::H + nnue::H + 2 * nnue::H + 1) * 4;
+    const std::uintmax_t size = fs::file_size(good);
+    if (size != expectedSize) { std::cout << "  file size: expected " << expectedSize << ", got " << size << "\n"; ok = false; }
+
+    if (!nnue::Load(*b, good)) { std::cout << "  Load returned false for a file Save just wrote\n"; ok = false; }
+    else if (std::memcmp(a.get(), b.get(), sizeof(nnue::Network)) != 0) {
+        std::cout << "  loaded network differs from the saved one\n"; ok = false;
+    } else {
+        const GameState s = StartPosition();
+        if (nnue::Forward(*a, s) != nnue::Forward(*b, s)) { std::cout << "  loaded network gives a different output\n"; ok = false; }
+    }
+
+    // Broken files: copy the good file, then spoil the header / cut it short.
+    std::string bytes;
+    { std::ifstream in(good, std::ios::binary); bytes.assign(std::istreambuf_iterator<char>(in), {}); }
+    { std::ofstream out(badHeader, std::ios::binary); out << "XXXX" << bytes.substr(4); }
+    { std::ofstream out(tooShort, std::ios::binary); out << bytes.substr(0, 1000); }
+    if (nnue::Load(*b, badHeader)) { std::cout << "  Load accepted a file with a wrong header\n"; ok = false; }
+    if (nnue::Load(*b, tooShort)) { std::cout << "  Load accepted a file that is too short\n"; ok = false; }
+    if (nnue::Load(*b, (dir / "chessfish_no_such_file.bin").string())) { std::cout << "  Load accepted a missing file\n"; ok = false; }
+    // A failed load must leave the network as it was (b still holds the good network loaded above).
+    if (std::memcmp(a.get(), b.get(), sizeof(nnue::Network)) != 0) {
+        std::cout << "  a failed Load changed the network\n"; ok = false;
+    }
+
+    std::error_code ec;   // clean up; ignore errors
+    fs::remove(good, ec); fs::remove(badHeader, ec); fs::remove(tooShort, ec);
+    std::cout << "  save/load: " << (ok ? "round trip identical, " + std::to_string(size) + " bytes, broken files refused" : "FAILED") << "\n";
+    return ok;
+}
+
+inline bool RunNnueForwardTests() {
+    bool ok = true;
+    ok &= TestNnueClippedReLU();
+    ok &= TestNnueAccumulate();
+    ok &= TestNnueForwardHandWeights();
+    ok &= TestNnueSymmetry();
+    ok &= TestNnueSaveLoad();
     return ok;
 }

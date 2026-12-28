@@ -60,8 +60,9 @@ ChessFishTests: all 10 groups passed</pre>
     <div><b>10</b> UCI</div>
     <div><b>11</b> Time management</div>
     <div><b>12</b> Adding a test</div>
+    <div><b>13</b> NNUE</div>
   </div>
-  <div class="meta">Files: tests/main_tests.cpp · tests/Moves.h · tests/State.h · tests/Eval.h · tests/Search.h · tests/TT.h · tests/Uci.h · Fen.h · CMakeLists.txt. Board pictures: docs/tools/test_boards.py. Written December 2026.</div>
+  <div class="meta">Files: tests/main_tests.cpp · tests/Moves.h · tests/State.h · tests/Eval.h · tests/Search.h · tests/TT.h · tests/Uci.h · tests/Nnue.h · Fen.h · CMakeLists.txt. Board pictures: docs/tools/test_boards.py. Written December 2026.</div>
 </div>
 <div class="section">
 <h2>1 · Running the tests</h2>
@@ -270,5 +271,32 @@ expect("white O-O", after("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1", { "e1g1" }),
 <div class="tip"><p><b>When you find a bug the tests missed:</b> first add a test that fails because of it, then fix the bug and watch the test pass. That bug can then never come back unnoticed.</p></div>
 <h3>The board pictures in this guide</h3>
 <p>The boards are SVG files in <code>docs/src/img/tests/</code>, made by <code>docs/tools/test_boards.py</code> from the positions listed in that script (it needs Python with <code>pip install chess</code>). To show a new position: add a line to the script, run it, and add an <code>&lt;img src="img/tests/name.svg"&gt;</code> to this guide. Then rebuild the PDF with <code>bash docs/build_pdfs.sh Tests</code>.</p>
+</div>
+<div class="section pb">
+<h2>13 · NNUE</h2>
+<p>Two groups test the NNUE evaluation (<code>tests/Nnue.h</code>; how the network works is in the NNUE guide). Every test function checks one thing; <code>RunNnueFeatureTests</code> and <code>RunNnueForwardTests</code> call them. A failing check prints what it expected and what it got.</p>
+<h3>NNUE features</h3>
+<table class="wrap"><tr><th>Test</th><th>Checks</th><th>Expected</th></tr>
+<tr><td><code>TestNnueFeatureIndex</code></td><td>12 single pieces, each from White's and Black's view (pawns a2/a7, knight g1, kings e1/e8, queen d8)</td><td>e.g. white pawn a2 = 8 (White's view) and 432 (Black's view); "12 of 12 cases correct"</td></tr>
+<tr><td><code>TestNnueStartPosition</code></td><td>the start position from both views</td><td>32 features each, all in 0..767, none twice, the same set from both views</td></tr>
+<tr><td><code>TestNnueAfterE4</code></td><td>1.e4 compared with the start position</td><td>White's view: 12 gone, 28 new; Black's view: 436 gone, 420 new; nothing else changes</td></tr>
+<tr><td><code>TestNnueMirroredPositions</code></td><td>every position of 500 random games against its colour-flipped twin (<code>ColourFlipped</code>, section 7)</td><td>features from White's view = features of the mirror from Black's view, and the other way round: 92,884 of 92,884 positions</td></tr></table>
+<p>The helper <code>NnueMarkFeatures</code> collects the features of a position into a <code>seen[768]</code> array and checks range and duplicates for every test that uses it. The mirror test is the strongest: it covers every piece type on every square. A deliberately wrong piece number for black rooks only, which the index table cannot see, fails it in 73,212 of 92,884 positions.</p>
+<h3>NNUE forward</h3>
+<table class="wrap"><tr><th>Test</th><th>Checks</th><th>Expected</th></tr>
+<tr><td><code>TestNnueClippedReLU</code></td><td>−1, 0, 0.5, 1, 3</td><td>0, 0, 0.5, 1, 1</td></tr>
+<tr><td><code>TestNnueAccumulate</code></td><td>after <code>Clear</code>: b1[0] = 0.25, W1[8][0] = 0.5, W1[432][1] = 2.0; start position from both views</td><td>acc[0] = 0.75, acc[1] = 2.0, acc[2] = 0 from both views</td></tr>
+<tr><td><code>TestNnueForwardHandWeights</code></td><td>9 cases, each from <code>Clear</code> with a few weights (table below)</td><td>"9 of 9 cases correct"</td></tr>
+<tr><td><code>TestNnueSymmetry</code> (T8)</td><td>random network (<code>InitRandom</code>, seed 1); every position of 500 random games against its colour-flipped twin</td><td>the same output for the side to move, within 10<sup>−4</sup>: 92,884 of 92,884 positions (largest difference about 2·10<sup>−7</sup>)</td></tr>
+<tr><td><code>TestNnueSaveLoad</code> (T9)</td><td>random network (seed 7) saved to the temp folder and loaded into a second network; then broken files: wrong header, cut to 1,000 bytes, missing</td><td>file of 394,764 bytes; loaded network byte-for-byte identical, same output; all three broken files refused; after the failed loads the network is unchanged</td></tr></table>
+<table class="wrap"><tr><th>Case</th><th>Weights</th><th>Output</th></tr>
+<tr><td>T1</td><td>b2 = 0.25</td><td>0.25</td></tr>
+<tr><td>T2 / T3</td><td>W1[8][0] = 0.5, W2[0] = 2; White / Black to move</td><td>1.0 / 1.0</td></tr>
+<tr><td>T4</td><td>W1[8][0] = 0.5, W2[H] = 2 (the "them" half)</td><td>1.0</td></tr>
+<tr><td>T5 / T6</td><td>W1[8][0] = 3 / −1, W2[0] = 2 (clipped to 1 / 0)</td><td>2.0 / 0.0</td></tr>
+<tr><td>T7</td><td>b1[5] = 0.3, W2[5] = W2[H+5] = 1 (bias in both accumulators)</td><td>0.6</td></tr>
+<tr><td>last neuron</td><td>W1[8][H−1] = 0.5 with W2[H−1] = 2, and with W2[2H−1] = 2</td><td>1.0 / 1.0</td></tr></table>
+<p>Floats are compared with a tolerance of 10<sup>−5</sup> (0.3 + 0.3 is not exactly 0.6 in float). The last-neuron cases catch a loop that stops one neuron early (<code>j &lt; H - 1</code>), which the other cases miss because they use neuron 0.</p>
+<p>T8 uses random weights because hand-made ones leave most of the network at 0: with every weight in play, any mix-up of "us" and "them" changes the output. Not exactly equal, because the same W1 rows are added in another order. With "us" always set to White, it fails at once (−0.28 vs −0.26). T9 deletes its test files afterwards. Reading the good file into a network and then failing on a broken one must not leave the network half overwritten: that check fails if <code>Load</code> reads straight into <code>net</code>.</p>
 </div>
 </body></html>
