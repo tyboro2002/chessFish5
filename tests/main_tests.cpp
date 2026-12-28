@@ -11,6 +11,7 @@
 #include "Search.h"
 #include "TT.h"
 #include "Uci.h"
+#include "Nnue.h"
 
 int main() {
     struct Group { const char *name; bool (*run)(); };
@@ -25,6 +26,8 @@ int main() {
         { "transposition table", RunTTTests },
         { "UCI", RunUciTests },
         { "time management", RunTimeTests },
+        { "NNUE features", RunNnueFeatureTests },
+        { "NNUE forward", RunNnueForwardTests },
     };
     int failed = 0;
     std::vector<std::string> failedNames;

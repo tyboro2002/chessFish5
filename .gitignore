@@ -19,3 +19,6 @@ timing/results/
 # CCRL test: results and the downloaded/built opponent engines
 ccrltest/results/
 ccrltest/engines/
+
+# NNUE data
+nnue/data/
