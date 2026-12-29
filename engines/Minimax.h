@@ -14,6 +14,7 @@
 #include "../Board.h"
 #include "../move_generation/General.h"
 #include "../moving/General.h"
+#include "../nnue/Evaluate.h"
 #include "Utils.h"
 #include "TranspositionTable.h" // moved TT handling to separate file
 
@@ -42,6 +43,11 @@ static std::atomic<bool> g_lastMoveFromBook{false};
 
 // Optional hook called after each finished depth of iterative deepening (used by UCI "info" lines)
 static void (*g_searchInfoCallback)(int depth, int scoreForMover, std::pair<int,int> move) = nullptr;
+
+// The network if one is loaded, otherwise PeSTO (both: centipawns, White's view)
+static inline int Evaluate(const GameState& st) {
+    return nnue::g_net ? nnue::NnueEvaluate(st) : EvaluateMaterial(st);
+}
 
 static inline bool SearchTimeUp() {
     if (g_searchAborted) return true;
@@ -221,7 +227,7 @@ static int Quiescence(const GameState &st, int alpha, int beta, int qply = 0) {
     else {
         // Stand pat first: if the evaluation already ends the search here, no capture list is needed,
         // only "is it mate or stalemate?" (a position without any legal move scores that, as before).
-        int standPat = EvaluateMaterial(st);
+        int standPat = Evaluate(st);
         const bool cut = white ? standPat >= beta : standPat <= alpha;
         if (cut || qply >= 32) return HasAnyLegalMove(st) ? standPat : NoMovesScore(st, 0);   // 32: safety cap
         // the search goes on: now the captures and promotions
@@ -289,7 +295,7 @@ static int Minimax(const GameState& st, int depth, int alpha, int beta, bool all
     if (depth <= 0) return Quiescence(st, alpha, beta);
     const bool pvNode = beta - alpha > 1;   // PV node: full window. Others only ask yes/no and can be pruned harder
     const bool inCheckHere = IsInCheck(st, st.whiteToMove);
-    const int staticEval = inCheckHere ? 0 : EvaluateMaterial(st);   // static evaluation (white's view)
+    const int staticEval = inCheckHere ? 0 : Evaluate(st);   // static evaluation (white's view)
 
     // Reverse futility pruning: far past the bound at low depth -> a real search won't come back
     if (!pvNode && !inCheckHere && depth <= RFP_MAX_DEPTH && std::abs(beta) < MATE_THRESHOLD && std::abs(alpha) < MATE_THRESHOLD) {

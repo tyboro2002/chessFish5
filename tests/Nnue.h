@@ -12,6 +12,7 @@
 #include "../nnue/datagen/SelfPlay.h"
 #include "../nnue/trainer/Adam.h"
 #include "../nnue/trainer/Dataset.h"
+#include "../nnue/Evaluate.h"
 #include <set>
 
 // FeatureIndex: one piece on one square, seen from White's and from Black's side.
@@ -828,5 +829,100 @@ inline bool RunNnueTrainerTests() {
     ok &= TestNnueOverfit();
     ok &= TestNnuePackUnpack();
     ok &= TestNnueLoadDataset();
+    return ok;
+}
+
+// ---- NNUE engine (phase 5): the network as the engine's evaluation ----
+// These tests use their own small random network, saved to the temp folder: they don't depend on a net in
+// nnue/release/ or nnue/nets/. At the end the engine is set back to "no net" (PeSTO), so nothing after them is affected.
+
+// LoadEvalFile: a missing file or an empty path is refused, a good file is loaded, and a failed load keeps the
+// network that was loaded before.
+inline bool TestNnueLoadEvalFile(const std::string &netFile) {
+    bool ok = true;
+    nnue::g_net.reset();
+    if (nnue::LoadEvalFile(netFile + ".missing") || nnue::g_net) { std::cout << "  LoadEvalFile accepted a missing file\n"; ok = false; }
+    if (nnue::LoadEvalFile("") || nnue::g_net) { std::cout << "  LoadEvalFile accepted an empty path\n"; ok = false; }
+    if (!nnue::LoadEvalFile(netFile) || !nnue::g_net) { std::cout << "  LoadEvalFile could not load " << netFile << "\n"; ok = false; }
+    const nnue::Network *before = nnue::g_net.get();
+    if (nnue::LoadEvalFile(netFile + ".missing") || nnue::g_net.get() != before || nnue::g_netFile != netFile) {
+        std::cout << "  a failed LoadEvalFile changed the loaded network\n"; ok = false;
+    }
+    std::cout << "  LoadEvalFile: missing file and empty path refused, good file loaded, failed load keeps the net"
+              << (ok ? "" : " FAILED") << "\n";
+    return ok;
+}
+
+// NnueEvaluate: centipawns from WHITE's view. For every position: equal to Forward * 400 for the side to move, with
+// the sign turned for Black, and a position and its colour-flipped twin get exactly opposite scores.
+inline bool TestNnueEvaluate() {
+    bool ok = true;
+    long positions = 0, wrongValue = 0, notSymmetric = 0;
+    ForEachRandomPosition(300, 200, [&](const GameState &s) {
+        ++positions;
+        const int e = nnue::NnueEvaluate(s);
+        const long sideToMove = std::lround(nnue::Forward(*nnue::g_net, s) * nnue::EVAL_SCALE);
+        const long expected = std::clamp(sideToMove, -20000L, 20000L) * (s.whiteToMove ? 1 : -1);
+        if (e != expected && ++wrongValue <= 3)
+            std::cout << "  NnueEvaluate " << e << ", expected " << expected << " in " << ToFen(s) << "\n";
+        const int f = nnue::NnueEvaluate(ColourFlipped(s));
+        if (std::abs(e + f) > 1 && ++notSymmetric <= 3)   // 1 cp: float rounding in a different order
+            std::cout << "  NnueEvaluate " << e << " but " << f << " for the colour-flipped twin of " << ToFen(s) << "\n";
+    });
+    if (wrongValue || notSymmetric) {
+        std::cout << "  " << wrongValue << " wrong values, " << notSymmetric << " not symmetric, of " << positions << "\n";
+        ok = false;
+    }
+    std::cout << "  NnueEvaluate: " << positions << " random positions, value = Forward x 400 from White's view, flipped = negated"
+              << (ok ? "" : " FAILED") << "\n";
+    return ok;
+}
+
+// Evaluate (engines/Minimax.h): PeSTO without a net, the net with one. And a search with the net still finds
+// a mate in one and plays a legal move (mates are found by the search, not by the evaluation).
+inline bool TestNnueSearchWithNet(const std::string &netFile) {
+    bool ok = true;
+    const GameState pos = FromFen("r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 4 4");
+    nnue::g_net.reset();
+    if (Evaluate(pos) != EvaluateMaterial(pos)) { std::cout << "  Evaluate without a net is not PeSTO\n"; ok = false; }
+    nnue::LoadEvalFile(netFile);
+    if (Evaluate(pos) != nnue::NnueEvaluate(pos)) { std::cout << "  Evaluate with a net is not the net\n"; ok = false; }
+
+    auto *const oldCallback = g_searchInfoCallback;   // the UCI tests leave one that prints "info depth" lines
+    g_searchInfoCallback = nullptr;
+    GameState mate = FromFen("6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1");   // Rd1-d8 mate
+    const auto mv = RunEngine(EngineType::MinimaxIterative, mate, 4, 100000);
+    if (mv.first != SquareFromName("d1") || mv.second != SquareFromName("d8")) {
+        std::cout << "  search with the net: expected Rd1-d8 mate, got " << mv.first << "-" << mv.second << "\n"; ok = false;
+    }
+    GameState start = StartPosition();
+    const auto first = RunEngine(EngineType::MinimaxIterative, start, 5, 100000);
+    bool legal = false;
+    for (const auto &m : GenerateAllMoves(start)) if (m == first) legal = true;
+    if (!legal) { std::cout << "  search with the net returned an illegal move from the start position\n"; ok = false; }
+    g_searchInfoCallback = oldCallback;
+
+    std::cout << "  search: Evaluate = PeSTO without a net and the net with one; with the net it finds a mate in one"
+                 " and plays a legal move" << (ok ? "" : " FAILED") << "\n";
+    return ok;
+}
+
+inline bool RunNnueEngineTests() {
+    namespace fs = std::filesystem;
+    const std::string netFile = (fs::temp_directory_path() / "chessfish_nnue_engine_test.nnue").string();
+    auto net = std::make_unique<nnue::Network>();
+    nnue::InitRandom(*net, 11);
+    if (!nnue::Save(*net, netFile)) { std::cout << "  could not write the test net " << netFile << "\n"; return false; }
+
+    bool ok = true;
+    ok &= TestNnueLoadEvalFile(netFile);
+    if (nnue::g_net) {                     // the next two need a loaded net
+        ok &= TestNnueEvaluate();
+        ok &= TestNnueSearchWithNet(netFile);
+    }
+    nnue::g_net.reset();                   // back to PeSTO for whatever runs next
+    ClearTranspositionTable();
+    std::error_code ec;
+    fs::remove(netFile, ec);
     return ok;
 }

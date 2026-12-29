@@ -73,6 +73,11 @@ target_link_libraries(ChessFish5UCI
     Threads::Threads
 )
 
+# The NNUE net the UCI engine loads at startup (UCI option EvalFile picks another one; if the file is missing the
+# engine uses the PeSTO evaluation). Released nets live in nnue/release/ (tracked by git, see its README.md);
+# training output in nnue/nets/ is git-ignored.
+target_compile_definitions(ChessFish5UCI PRIVATE NNUE_DEFAULT_NET="${CMAKE_SOURCE_DIR}/nnue/release/v16nnue-768-2x128-1.nnue")
+
 # Let the GUI find the piece images no matter which folder it is started from
 target_compile_definitions(ChessFish5 PRIVATE CHESSFISH_ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets")
 target_compile_definitions(ChessFish5UCI PRIVATE CHESSFISH_ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets")

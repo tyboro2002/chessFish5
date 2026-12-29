@@ -15,6 +15,7 @@
 #include "../move_generation/General.h"
 #include "../moving/General.h"
 #include "../Fen.h"
+#include "../nnue/Evaluate.h"
 
 // Minimal UCI loop. Call from main() when compiled with -DUCI.
 static int RunUCI() {
@@ -25,6 +26,15 @@ static int RunUCI() {
     int uciTimeMs = 3000;            // default 3000 ms (3 seconds)
     bool uciUseBook = false;
     bool uciUseTT = true;
+
+    // NNUE: load the default net (set by CMake) right away; without a net the engine uses PeSTO.
+    // The result is reported as an "info string" after "uciok" (GUIs expect nothing before "uci").
+    const std::string defaultNet = NNUE_DEFAULT_NET;
+    const bool defaultNetLoaded = nnue::LoadEvalFile(defaultNet);
+    auto netInfo = []() {
+        return nnue::g_net ? "info string NNUE evaluation: " + nnue::g_netFile
+                           : std::string("info string no NNUE net loaded: using the PeSTO evaluation");
+    };
 
     // Positions come from Fen.h: StartPosition() and FromFen(fields)
     auto makeStartPosition = []() { return StartPosition(); };
@@ -84,7 +94,10 @@ static int RunUCI() {
             std::cout << "option name UseTT type check default true\n";
             std::cout << "option name Engine type string default MinimaxIterative\n";
             std::cout << "option name Depth type spin default 64 min 1 max 64\n";
+            std::cout << "option name EvalFile type string default " << (defaultNet.empty() ? "<empty>" : defaultNet) << "\n";
             std::cout << "uciok\n";
+            if (!defaultNet.empty() && !defaultNetLoaded) std::cout << "info string could not load the default net " << defaultNet << "\n";
+            std::cout << netInfo() << "\n";
         } else if (token == "isready") {
             out("readyok");
         } else if (token == "ucinewgame") {
@@ -133,6 +146,11 @@ static int RunUCI() {
                     else uciEngine = EngineType::MinimaxIterative;
                 } else if (optName == "Depth") {
                     try { uciDepth = std::stoi(optValue); } catch(...) {}
+                } else if (optName == "EvalFile") {
+                    // "<empty>" (or nothing) = no net: PeSTO. A file that can't be loaded keeps the current net.
+                    if (optValue.empty() || optValue == "<empty>") nnue::g_net.reset();
+                    else if (!nnue::LoadEvalFile(optValue)) out("info string could not load " + optValue + " (keeping the current evaluation)");
+                    out(netInfo());
                 }
             }
         } else if (token == "position") {
