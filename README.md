@@ -7,9 +7,13 @@ It plays in any UCI chess GUI (Cute Chess, Arena, BanksiaGUI, ...) or on Lichess
 
 ## Strength
 
-About **2650–2700** on the CCRL Blitz scale (own estimate). In a gauntlet against CCRL-rated engines (Drofa, Stash,
-WyldChess) at CCRL-like conditions (10s+0.1s, 256 MB hash), v13 scored about 2450 and v14 about 2650 (2619–2676,
-800 games). v15 gained about +47 Elo over v14 in self-play.
+v16 brings an NNUE evaluation (a small neural network) and is far stronger than v15: +390 ±73 Elo in self-play
+(183 games, 5s+0.05s), and SPRT-passed at 100 and 200 ms per move. Its CCRL-scale rating is still to be measured;
+a rough own estimate is about 2900.
+
+Before NNUE, in a gauntlet against CCRL-rated engines (Drofa, Stash, WyldChess) at CCRL-like conditions
+(10s+0.1s, 256 MB hash), v13 scored about 2450 and v14 about 2650 (2619–2676, 800 games); v15 gained about
++47 Elo over v14 in self-play.
 
 ## Features
 
@@ -33,9 +37,11 @@ WyldChess) at CCRL-like conditions (10s+0.1s, 256 MB hash), v13 scored about 245
 - Killer moves, countermove heuristic, history heuristic with penalties
 
 **Evaluation**
-- PeSTO piece-square tables with tapered evaluation (middlegame/endgame by game phase)
-- Isolated pawns, king safety (king shelter)
-- Endgame mop-up (drives the losing king to the edge, for mates like K+Q vs K)
+- NNUE: 768 inputs (piece on square) per side → 2×128 → 1, trained on 34.5 million positions of self-play
+  with ChessFish5's own data generator and trainer (C++, no external tools)
+- int16 weights and an incrementally updated accumulator; the net is embedded in the program
+- `EvalFile` loads another net; without a net the engine falls back to the PeSTO evaluation
+  (tapered piece-square tables, isolated pawns, king shelter, endgame mop-up)
 
 **Time management**
 - Soft and hard time limits; uses increment and `movestogo`
@@ -48,6 +54,7 @@ WyldChess) at CCRL-like conditions (10s+0.1s, 256 MB hash), v13 scored about 245
 | `Depth` | 64 | 1-64 | maximum search depth |
 | `UseTT` | true | | use the transposition table |
 | `Threads` | 1 | 1 | single-threaded |
+| `EvalFile` | `<embedded>` | | NNUE net: a `.nnue` file path, `<embedded>` (the built-in net) or `<empty>` (PeSTO evaluation) |
 
 ## Downloads
 
@@ -75,6 +82,8 @@ The project uses CMake and GCC (on Windows: through WSL, e.g. the `WSL-GCC-Relea
 | `ChessFishCompareTest` | matches between engine versions (by Git tag) |
 | `ChessFishEloTest` | matches against Stockfish at set strengths |
 | `ChessFishCCRLTest` | gauntlet against CCRL-rated engines with real clocks, for a CCRL-scale rating |
+| `ChessFishDatagen` | NNUE training data: self-play games → positions with score and result |
+| `ChessFishTrainer` | trains an NNUE net on that data (`nnue/trainer/viewer.html` shows the runs) |
 
 Release builds (Windows and Linux, the programs listed under Downloads), in WSL in the project folder:
 
@@ -91,6 +100,7 @@ Guides for the engine and every test tool are in [`docs/`](docs/README.md).
 
 | Version | Change |
 |---|---|
+| v16 | NNUE evaluation (net `v16nnue-768-2x128-1`, int16, incremental accumulator, embedded) |
 | v15 | Aspiration windows |
 | v14 | Pruning: logarithmic LMR, stronger null move, RFP, LMP, SEE pruning in quiescence |
 | v13 | Move ordering: history penalty, countermove, SEE |

@@ -12,7 +12,7 @@ table.wrap td:first-child { white-space: normal; }
   <div class="band">
     <div class="kicker">ChessFish5 · Evaluation</div>
     <h1>NNUE guide</h1>
-    <div class="sub"><b>NNUE</b> (efficiently updatable neural network) is the evaluation that every strong engine uses today. It replaces the hand-written score (PeSTO tables) by a small neural network that has learned from millions of positions. Part 1 explains how it works; part 2 describes ChessFish5's own implementation and what is still to do.</div>
+    <div class="sub"><b>NNUE</b> (efficiently updatable neural network) is the evaluation that every strong engine uses today. It replaces the hand-written score (PeSTO tables) by a small neural network that has learned from millions of positions. Part 1 explains how it works; part 2 describes ChessFish5's own implementation, from the inputs to the trained net inside the engine (v16), and its results.</div>
   </div>
 <pre class="term">side to move's view:  768 inputs ──► 128 "us"   ──┐
                                                    ├──► clamp(0,1) ──► score
@@ -32,10 +32,15 @@ other side's view:    768 inputs ──► 128 "them" ──┘</pre>
     <div><b>10</b> Features.h</div>
     <div><b>11</b> Network.h</div>
     <div><b>12</b> The network file</div>
-    <div><b>13</b> Status and roadmap</div>
-    <div><b>14</b> Tests</div>
+    <div><b>13</b> The data generator</div>
+    <div><b>14</b> The trainer</div>
+    <div><b>15</b> The net in the engine</div>
+    <div><b>16</b> Speed: int16 and the incremental accumulator</div>
+    <div><b>17</b> Results</div>
+    <div><b>18</b> Status and roadmap</div>
+    <div><b>19</b> Tests</div>
   </div>
-  <div class="meta">Files: nnue/Features.h · nnue/Network.h · tests/Nnue.h · Zobrist.h (piece order) · Fen.h. Planned: nnue/datagen/, nnue/trainer/, nnue/data/ (git-ignored), nnue/nets/. Written December 2026; up to date with the end of phase 2.</div>
+  <div class="meta">Files: nnue/Features.h · nnue/Network.h · nnue/Evaluate.h · nnue/datagen/ · nnue/trainer/ · nnue/release/ · engines/Minimax.h · uci/UCIEngine.h · Board.h · tests/Nnue.h. Up to date with v16 (December 2026): phases 1–7 done.</div>
 </div>
 
 <div class="section">
@@ -3846,16 +3851,16 @@ other side's view:    768 inputs ──► 128 "them" ──┘</pre>
 </figure>
 
 <h2>5 · Why it is fast: incremental updates</h2>
-<p>The expensive part is the accumulator: up to 32 rows of 128 weights. But a move changes only 2 to 4 features (a piece leaves a square and arrives on another; a capture removes one more; castling moves two pieces). So instead of rebuilding the accumulator, the engine keeps it with the position and <b>updates</b> it in <code>MovePiece</code>:</p>
+<p>The expensive part is the accumulator: up to 32 rows of 128 weights. But a move changes only 2 to 4 features (a piece leaves a square and arrives on another; a capture removes one more; castling moves two pieces). So instead of rebuilding the accumulator, the engine keeps it with the position and only <b>updates</b> what changed:</p>
 <pre>knight f3 → e5:   acc -= W1[knight on f3];   acc += W1[knight on e5]     (for both views)</pre>
-<p>That is the "efficiently updatable" in the name, and why NNUE is fast enough for an alpha-beta search. Only the small output layer is computed in full at every evaluation. ChessFish5 starts without this (phase 2 rebuilds the accumulator every time) and adds it in phase 7, tested against the simple version.</p>
+<p>That is the "efficiently updatable" in the name, and why NNUE is fast enough for an alpha-beta search. Only the small output layer is computed in full at every evaluation. ChessFish5 started without this (phase 2 rebuilds the accumulator every time) and added it in phase 7, tested against the simple version (section 16).</p>
 
 <h2>6 · Training</h2>
 <p>Training finds weights that make the output match good scores.</p>
 <ol class="steps">
 <li><b>Data.</b> The engine plays many fast games against itself. Every quiet position (not in check, best move not a capture) is saved with the <b>search score</b> and, when the game ends, the <b>result</b> (1, ½, 0). Target: tens of millions of positions.</li>
-<li><b>Target.</b> Scores are turned into an expected result with a sigmoid, <code>σ(score / K)</code> (K ≈ 400), and mixed with the real result: <code>target = λ · σ(score/K) + (1 − λ) · result</code>.</li>
-<li><b>Loss.</b> How wrong the network is: <code>(σ(out·400 / K) − target)²</code>, averaged over a batch of positions.</li>
+<li><b>Target.</b> Scores are turned into an expected result with a sigmoid, <code>σ(score / K)</code> (K ≈ 400), and mixed with the real result: <code>target = (1 − λ) · σ(score/K) + λ · result</code> (ChessFish5: λ = 0.25, so the result counts for a quarter).</li>
+<li><b>Loss.</b> How wrong the network is: <code>(σ(out) − target)²</code> (out × 400 = centipawns, so σ(out) = σ(cp / 400)), averaged over a batch of positions.</li>
 <li><b>Gradient.</b> For every weight: how much the loss changes if that weight changes a little. Worked out with the chain rule, backwards through the output layer, the clamp and the accumulator (backpropagation). For this tiny network that is only a handful of formulas.</li>
 <li><b>Update.</b> Move every weight a small step against its gradient (the optimizer Adam chooses good step sizes). Repeat over all the data, several times (epochs), and watch the loss go down.</li>
 </ol>
@@ -3864,7 +3869,7 @@ other side's view:    768 inputs ──► 128 "them" ──┘</pre>
 
 <div class="section">
 <h2>7 · Making it fast: integers and SIMD</h2>
-<p>Training uses floats. In the engine, strong NNUE implementations use <b>integers</b>: weights are multiplied by a scale (e.g. 255 for the first layer, 64 for the output) and rounded to int16, so 16 of them fit in one AVX2 register and the CPU adds them in one instruction. The result differs from the float version by at most a few centipawns. That is the last step (phase 7), checked with "the fast version gives the same score as the float version, within a few cp".</p>
+<p>Training uses floats. In the engine, strong NNUE implementations use <b>integers</b>: weights are multiplied by a scale (ChessFish5: 255 for the first layer, 1024 for the output) and rounded to int16, so 16 of them fit in one AVX2 register and the CPU adds them in one instruction. The result differs from the float version by a few centipawns at most. Section 16 has the details and the measurements.</p>
 
 <h2>8 · Bigger networks</h2>
 <p>ChessFish5's first network is small on purpose: easy to train, fast, and already better than a hand-written evaluation. Strong engines grow from there:</p>
@@ -3878,15 +3883,19 @@ other side's view:    768 inputs ──► 128 "them" ──┘</pre>
 <div class="section pb">
 <div class="part">Part 2 · ChessFish5's implementation</div>
 <h2>9 · Files</h2>
-<table class="wrap"><tr><th>File / folder</th><th>What</th><th>Status</th></tr>
-<tr><td><code>nnue/Features.h</code></td><td>feature encoding (phase 1)</td><td class="done">done</td></tr>
-<tr><td><code>nnue/Network.h</code></td><td>weights, forward pass, random start, save/load (phase 2)</td><td class="done">done</td></tr>
-<tr><td><code>tests/Nnue.h</code></td><td>tests, groups "NNUE features" and "NNUE forward" in ChessFishTests</td><td class="done">done for phases 1–2</td></tr>
-<tr><td><code>nnue/datagen/</code></td><td>data generator, its own CMake target (phase 3)</td><td class="todo">planned</td></tr>
-<tr><td><code>nnue/trainer/</code></td><td>trainer, its own CMake target (phase 4)</td><td class="todo">planned</td></tr>
-<tr><td><code>nnue/data/</code></td><td>training data (gigabytes, in <code>.gitignore</code>)</td><td></td></tr>
-<tr><td><code>nnue/nets/</code></td><td>trained networks; commit only the ones in use</td><td></td></tr></table>
-<p><code>Features.h</code> and <code>Network.h</code> are used by the trainer <i>and</i> the engine, so both compute the network with the same code. Everything is in <code>namespace nnue</code>, so names like <code>WHITE</code>, <code>H</code> and <code>Forward</code> don't clash with the engine's own. No CMake change is needed yet: the headers are compiled through <code>tests/main_tests.cpp</code>.</p>
+<table class="wrap"><tr><th>File / folder</th><th>What</th><th>Phase</th></tr>
+<tr><td><code>nnue/Features.h</code></td><td>feature encoding: 768 inputs per view</td><td>1</td></tr>
+<tr><td><code>nnue/Network.h</code></td><td>the float network: forward pass, random start, save/load, load from memory</td><td>2, 4</td></tr>
+<tr><td><code>nnue/datagen/</code></td><td><code>Data.h</code> (one position per text line), <code>SelfPlay.h</code> (one self-play game), <code>main_datagen.cpp</code> = <b>ChessFishDatagen</b></td><td>3</td></tr>
+<tr><td><code>nnue/trainer/</code></td><td><code>Loss.h</code>, <code>Gradients.h</code>, <code>Adam.h</code>, <code>Dataset.h</code>, <code>main_trainer.cpp</code> = <b>ChessFishTrainer</b>, <code>viewer.html</code> (charts of training runs)</td><td>4</td></tr>
+<tr><td><code>nnue/Evaluate.h</code></td><td>the engine side: the global net, int16 version, cached accumulator, <code>NnueEvaluate</code>, the embedded net</td><td>5, 7</td></tr>
+<tr><td><code>nnue/release/</code></td><td>the nets a version uses (tracked by git) + <code>README.md</code> with where each came from</td><td>5</td></tr>
+<tr><td><code>nnue/data/</code></td><td>training data from ChessFishDatagen (gigabytes; git-ignored)</td><td>3</td></tr>
+<tr><td><code>nnue/nets/</code></td><td>every epoch of every training run (git-ignored)</td><td>4</td></tr>
+<tr><td><code>nnue/trainer/results/</code></td><td>one log per training run, for the viewer (git-ignored)</td><td>4</td></tr>
+<tr><td>engine</td><td><code>engines/Minimax.h</code> (<code>Evaluate</code>), <code>uci/UCIEngine.h</code> (loading, <code>EvalFile</code>), <code>Board.h</code> (accumulator cache in <code>GameState</code>)</td><td>5, 7</td></tr>
+<tr><td><code>tests/Nnue.h</code></td><td>groups "NNUE features", "NNUE forward", "NNUE data", "NNUE trainer", "NNUE engine"</td><td>1–7</td></tr></table>
+<p>The trainer and the engine use the same <code>Features.h</code> and <code>Network.h</code>, so both compute the network with the same code; the engine's fast int16 version is tested against it. Everything is in <code>namespace nnue</code>.</p>
 
 <h2>10 · Features.h</h2>
 <table class="wrap"><tr><th>Name</th><th>What</th></tr>
@@ -3895,24 +3904,22 @@ other side's view:    768 inputs ──► 128 "them" ──┘</pre>
 <tr><td><code>FeatureIndex(perspective, pieceColor, pieceType, square)</code></td><td>the formula from section 2; <code>constexpr</code></td></tr>
 <tr><td><code>ActiveFeatures(st, perspective, out)</code></td><td>writes the indices of all pieces of <code>st</code> from one view into <code>out</code>, returns how many</td></tr></table>
 <p><b>Piece order:</b> ChessFish5 reuses <code>ZobristPiece</code> and <code>ZOBRIST_BITBOARD</code> from <code>Zobrist.h</code> (0–5 white pawn … king, 6–11 black), the one place that defines the piece order, so the hash, <code>MovePiece</code> and the NNUE always agree. For piece number <code>p</code>: colour = <code>p / 6</code>, type = <code>p % 6</code>. Squares: a1 = 0 … h8 = 63.</p>
-<p><code>ActiveFeatures</code> currently checks all 64 squares for each of the 12 piece types. That is fine for now: once the accumulator is updated incrementally (phase 7), it is only called when a search starts.</p>
+<p><code>ActiveFeatures</code> checks all 64 squares of each of the 12 bitboards. The trainer and the reference functions use it; the engine's fast path (section 16) loops over the set bits only.</p>
 
 <h2>11 · Network.h</h2>
-<table class="wrap"><tr><th>Name</th><th>What</th><th>Status</th></tr>
-<tr><td><code>H = 128</code>, <code>EVAL_SCALE = 400</code></td><td>hidden size; output to centipawns</td><td></td></tr>
-<tr><td><code>struct Network</code></td><td><code>W1[768][H]</code>, <code>b1[H]</code>, <code>W2[2H]</code>, <code>b2</code> (floats). 384 KB: create it with <code>std::make_unique</code>, never as a local variable (too big for the stack)</td><td></td></tr>
-<tr><td><code>Clear(net)</code></td><td>everything to 0 (<code>std::memset</code> over the whole struct: all-zero bits are 0.0f)</td><td class="done">done</td></tr>
-<tr><td><code>ClippedReLU(x)</code></td><td><code>std::clamp(x, 0.0f, 1.0f)</code> (all three arguments must be float)</td><td class="done">done</td></tr>
-<tr><td><code>Accumulate(net, st, perspective, acc)</code></td><td><code>acc = b1</code>, then add the W1 row of every active feature</td><td class="done">done</td></tr>
-<tr><td><code>Forward(net, st)</code></td><td>us = side to move, them = other side; both accumulators, clamp, output layer</td><td class="done">done</td></tr>
-<tr><td><code>InitRandom(net, seed)</code></td><td>random start values for training: W1 in ±1/√32, W2 in ±1/√(2H), biases 0. One generator (<code>std::mt19937</code>, fixed seed) and two <code>uniform_real_distribution</code>s; same seed = same network with the same compiler</td><td class="done">done</td></tr>
-<tr><td><code>Save(net, path)</code>, <code>Load(net, path)</code></td><td>the network file (section 12); return false on any error. <code>Load</code> reads into a spare network and copies only on success, so a failed load leaves <code>net</code> unchanged</td><td class="done">done</td></tr></table>
+<table class="wrap"><tr><th>Name</th><th>What</th></tr>
+<tr><td><code>H = 128</code>, <code>EVAL_SCALE = 400</code></td><td>hidden size; output × 400 = centipawns</td></tr>
+<tr><td><code>struct Network</code></td><td><code>W1[768][H]</code>, <code>b1[H]</code>, <code>W2[2H]</code>, <code>b2</code> (floats). 384 KB: create it with <code>std::make_unique</code>, never as a local variable</td></tr>
+<tr><td><code>Clear</code>, <code>ClippedReLU</code>, <code>ClippedReLUSlope</code></td><td>all to 0; <code>clamp(x, 0, 1)</code>; its slope (1 inside 0…1, 0 outside: used by the trainer)</td></tr>
+<tr><td><code>Accumulate</code>, <code>Forward</code></td><td>the accumulator of one view; the whole network (us = side to move, them = other side). The float reference everything is tested against</td></tr>
+<tr><td><code>InitRandom(net, seed)</code></td><td>random start for training: W1 in ±1/√32, W2 in ±1/√(2H), biases 0; same seed = same network</td></tr>
+<tr><td><code>Save</code>, <code>Load</code>, <code>LoadFromMemory</code></td><td>the network file (section 12). <code>Load</code> reads the file and calls <code>LoadFromMemory</code>, which checks header, H and the exact size and only changes <code>net</code> on success</td></tr></table>
 <div class="note"><p><b>Pitfalls found while writing it:</b> a loop <code>j &lt; H - 1</code> skips the last neuron (use <code>j &lt; H</code>); <code>std::clamp(x, 0, 1)</code> does not compile because 0 and 1 are int; a <code>constexpr</code> function may not have an empty body.</p></div>
 </div>
 
 <div class="section">
 <h2>12 · The network file</h2>
-<p>ChessFish5's own binary format, extension <code>.nnue</code> (e.g. <code>nnue/nets/cf-001.nnue</code>). Little-endian, in this order:</p>
+<p>ChessFish5's own binary format, extension <code>.nnue</code>. Little-endian, in this order:</p>
 <table><tr><th>Part</th><th class="n">Bytes</th></tr>
 <tr><td>header: the 4 characters <code>CFN1</code></td><td class="n">4</td></tr>
 <tr><td>H as int32</td><td class="n">4</td></tr>
@@ -3920,22 +3927,96 @@ other side's view:    768 inputs ──► 128 "them" ──┘</pre>
 <tr><td>b1: H floats</td><td class="n">512</td></tr>
 <tr><td>W2: 2H floats</td><td class="n">1,024</td></tr>
 <tr><td>b2: 1 float</td><td class="n">4</td></tr>
-<tr><td><b>total for H = 128</b></td><td class="n"><b>394,764</b></td></tr></table>
-<p><code>Load</code> refuses a missing file, another header, another H, or too few bytes, instead of reading garbage; the network then stays as it was.</p>
-<p><b>Why little-endian, and not big-endian ("network byte order")?</b> That name comes from internet protocols, not from neural networks. Files choose their own order; every CPU ChessFish5 runs on (x86/x64, ARM) is little-endian, so the bytes are written and read as they are, with no conversion. Stockfish's <code>.nnue</code> files do the same. Two <code>static_assert</code>s in <code>Network.h</code> stop the build on a CPU where this would be wrong: <code>std::endian::native == std::endian::little</code>, and 4-byte IEEE 754 floats.</p>
+<tr><td><b>total for H = 128</b> (<code>NET_FILE_BYTES</code>)</td><td class="n"><b>394,764</b></td></tr></table>
+<p>Loading refuses a missing file, another header, another H, and a file that is too short <i>or too long</i>, instead of reading garbage; the network then stays as it was.</p>
+<p><b>Why little-endian, and not big-endian ("network byte order")?</b> That name comes from internet protocols, not from neural networks. Every CPU ChessFish5 runs on (x86/x64, ARM) is little-endian, so the bytes are written and read as they are. Stockfish's <code>.nnue</code> files do the same. Two <code>static_assert</code>s in <code>Network.h</code> stop the build on a CPU where this would be wrong.</p>
+<p><b>Names of released nets</b> (<code>nnue/release/</code>): <code>&lt;version&gt;nnue-&lt;inputs&gt;-2x&lt;hidden&gt;-&lt;outputs&gt;.nnue</code>, e.g. <code>v16nnue-768-2x128-1.nnue</code>. Never change or reuse a released name.</p>
 
-<h2>13 · Status and roadmap</h2>
+<h2>13 · The data generator</h2>
+<p><b>ChessFishDatagen</b> lets the engine play games against itself and saves positions with a score and the game result, one per line:</p>
+<pre>&lt;fen&gt; | &lt;score&gt; | &lt;result&gt;
+r1bqkbr1/pppppppp/7n/n7/5P2/N1P4N/PP1PP1PP/R1BQKB1R w KQq - 5 5 | 33 | 0</pre>
+<p>Score (centipawns) and result (1 / 0.5 / 0) are both from <b>White's</b> view, so a line means the same whoever is to move. Text, not binary: easy to read and check. FEN, not PGN: every line stands alone, so the trainer needs no move generator and the lines can be shuffled freely.</p>
+<table class="wrap"><tr><th>Part</th><th>What</th></tr>
+<tr><td><code>Data.h</code></td><td><code>TrainingPos</code>; <code>ToLine</code> / <code>FromLine</code>. <code>FromLine</code> refuses a line without exactly two <code>|</code>, a score that is not a whole number, a result other than 0 / 0.5 / 1; a <code>\r</code> at the end (Windows line endings) is allowed</td></tr>
+<tr><td><code>KeepPosition</code></td><td>keeps only quiet positions: not in check; the best move is not a capture, en passant or promotion; no mate score; not a position that already occurred in the game (the search may have scored a repetition as a draw, which the network can't see)</td></tr>
+<tr><td><code>PlaySelfPlayGame</code></td><td>8 random plies (every game different), then the normal search (iterative deepening with all pruning) to a fixed depth for every move; the score of the last finished depth comes through <code>g_searchInfoCallback</code>. Fresh transposition table per game; at most 400 plies (then a draw). At the end every kept position of the game gets the result</td></tr>
+<tr><td><code>ChessFishDatagen [games] [depth] [seed] [file]</code></td><td>defaults 1000 games, depth 8, seed 1; a bare file name goes into <code>nnue/data/</code>; appends, and writes each game as soon as it is over (a stopped run loses only the game in progress)</td></tr></table>
+<p><b>Using all cores:</b> one program uses one core; start several with <b>different seeds</b> (the same seed plays the same games again), at low priority:</p>
+<pre>for s in $(seq 1 12); do
+  nohup nice -n 19 ./ChessFishDatagen 17000 8 $s gen1-v15-s$s.txt &gt; ../../../nnue/data/logs/gen1-s$s.log 2&gt;&amp;1 &amp;
+done
+pgrep -fc ChessFishDatagen      # how many run (-f: the name is longer than 15 characters)
+pkill -f ChessFishDatagen       # stop them all</pre>
+<p><b>gen1</b> (the data of the v16 net): 24 programs (seeds 1–24) with v15's evaluation at depth 8, about 375,000 games, <b>34.5 million positions</b> (about 92 per game, 2.1 GB), 0.07% duplicates. About 135–150 positions per second per program on a cool laptop; after hours at full load the laptop throttled to about a third of that.</p>
+
+<h2>14 · The trainer</h2>
+<table class="wrap"><tr><th>File</th><th>What</th></tr>
+<tr><td><code>Loss.h</code></td><td><code>Sigmoid</code>; <code>Target(pos, λ)</code> = (1 − λ)·σ(score/400) + λ·result, after turning score and result to the side to move's view; <code>Prediction(out)</code> = σ(out); <code>Loss</code> = (prediction − target)²</td></tr>
+<tr><td><code>Gradients.h</code></td><td><code>Backward</code>: forward pass, then the gradient of every weight ("blame flows back"): g = 2(p − t)·p(1 − p); output layer; through the clamp (only where 0 &lt; acc &lt; 1); the W1 rows of the active features only. Gradients are added (+=), so a batch collects them in one place</td></tr>
+<tr><td><code>Adam.h</code></td><td>the optimizer: per weight a running average of the direction (m) and of the size (v), with start-up correction; each step moves a weight by about the learning rate, however large its gradient</td></tr>
+<tr><td><code>Dataset.h</code></td><td>every line is read once and packed into 32 bytes (<code>PackedPos</code>: occupied squares + 4-bit piece numbers, score, result, side to move); shuffled; 1% held back as <b>validation</b> set</td></tr>
+<tr><td><code>main_trainer.cpp</code></td><td><b>ChessFishTrainer</b>: per epoch shuffle, batches of 16,384 (all threads run <code>Backward</code> on their part, then one Adam step), the validation loss, and the net saved as <code>nnue/nets/&lt;name&gt;-e&lt;epoch&gt;.nnue</code></td></tr></table>
+<pre>./ChessFishTrainer --name gen1 --epochs 20          # all .txt in nnue/data/
+./ChessFishTrainer --name test --epochs 3 --limit 300000 nnue/data/gen1-v15-s1.txt</pre>
+<p>Options: <code>--epochs</code> (20), <code>--batch</code> (16384), <code>--lr</code> (0.001), <code>--lr-drop</code> (0.5) every <code>--lr-step</code> (5) epochs, <code>--lambda</code> (0.25), <code>--threads</code> (all), <code>--limit</code>, <code>--seed</code>. Every run writes <code>nnue/trainer/results/&lt;name&gt;.csv</code>; open <code>nnue/trainer/viewer.html</code> and add that folder to see the losses, learning rate and speed as charts and to compare runs.</p>
+<p><b>The gen1 run:</b> 34.2 M training + 0.35 M validation positions; validation loss 0.0625 (random start) → 0.0077 after epoch 1 → <b>0.00703</b> after epoch 20; training and validation loss stayed close (no memorising). About 25 s per epoch on 16 threads; loading the data took 4 minutes because it was on the Windows drive (<code>/mnt/c</code>): a copy in WSL's own folders loads several times faster.</p>
+<div class="tip"><p><b>Why train on saved data, not on games played during training?</b> Generating is thousands of times slower than training, the same data can be reused for many training runs (fair comparisons), and positions from many games can be shuffled.</p></div>
+</div>
+
+<div class="section">
+<h2>15 · The net in the engine</h2>
+<p>The search asks <code>Evaluate(st)</code> (<code>engines/Minimax.h</code>) at its two evaluation points (quiescence stand-pat and the static evaluation): the network if one is loaded, otherwise PeSTO (<code>EvaluateMaterial</code>). Both return centipawns from White's view. The network answers for the side to move, so <code>NnueEvaluate</code> turns the sign for Black; a mistake there would make the engine play the worst moves, and the symmetry test catches it.</p>
+<table class="wrap"><tr><th>At startup the UCI engine uses</th><th>When</th></tr>
+<tr><td>1. the <b>embedded</b> net</td><td>the program was built with <code>NNUE_EMBED_FILE</code> (CMake, release builds)</td></tr>
+<tr><td>2. the default net file <code>NNUE_DEFAULT_NET</code></td><td>no embedded net, and the file exists</td></tr>
+<tr><td>3. PeSTO</td><td>neither</td></tr></table>
+<p>The UCI option <b>EvalFile</b> changes it: a file path loads that net, <code>&lt;embedded&gt;</code> goes back to the built-in one, <code>&lt;empty&gt;</code> uses PeSTO; a file that can't be loaded keeps the current evaluation. An <code>info string</code> after <code>uciok</code> and after every change says which evaluation is used.</p>
+<p><b>Embedding:</b> GCC's assembler instruction <code>.incbin</code> copies the net file's bytes into the program while it is compiled (Linux: <code>.rodata</code>, Windows: <code>.rdata</code>); <code>LoadEmbeddedNet</code> reads them with <code>LoadFromMemory</code>. The program needs no file at runtime, and it is about 400 KB larger. The block may be compiled in only one <code>.cpp</code> per program (here <code>main.cpp</code>).</p>
+<p><b>One CMake variable</b>, <code>NNUE_RELEASE_NET</code>, names the release net for both settings; <code>deploy/build_release.sh</code> embeds the same file in the Linux and Windows builds. Because every tag contains its own <code>nnue/release/</code> net and CMake file, <code>comparetest/build_version.sh</code> builds an old NNUE version with <i>its</i> net inside, even though it builds in a temporary folder that is deleted afterwards.</p>
+<p><b>A new version with a new net:</b> copy the net into <code>nnue/release/</code> under a new name, point <code>NNUE_RELEASE_NET</code> to it, add a row to <code>nnue/release/README.md</code> (data, training, loss, checksum), commit, tag. Old nets stay in the git history; a net is 386 KB, so plain git is fine (Git LFS only pays off for nets of tens of MB).</p>
+
+<h2>16 · Speed: int16 and the incremental accumulator</h2>
+<p>The float network rebuilt for every evaluation was about 90× slower than PeSTO (0.39 M against 34 M evaluations per second): the search reached 4–5 plies less in the same time. Phase 7 makes it fast in three parts:</p>
+<table class="wrap"><tr><th>Part</th><th>What</th></tr>
+<tr><td><b>int16 network</b> (<code>QNet</code>, <code>Quantize</code>)</td><td>made from the float net when a net is loaded: W1 and b1 × <b>QA = 255</b>, W2 × <b>QB = 1024</b>, b2 × QA·QB (int32). Like money in cents: compute with whole numbers, divide back at the end (<code>× 400 / (QA·QB)</code>)</td></tr>
+<tr><td><b>accumulator cache</b> in <code>GameState</code> (<code>Board.h</code>)</td><td><code>nnueAcc[2][128]</code> (White's and Black's view), <code>nnueBoards</code> (the pieces it was made for), <code>nnueValid</code>; all <code>mutable</code>, because <code>Evaluate</code> gets a <code>const</code> position but must update the cache. A child position is a copy of its parent, so it inherits the cache; <code>MovePiece</code> and the search are unchanged</td></tr>
+<tr><td><code>Refresh</code> / <code>Update</code></td><td><code>Refresh</code>: b1 + the rows of all pieces, both views. <code>Update</code>: compares <code>nnueBoards</code> with the real bitboards; subtracts the rows of pieces that left a square, adds those that arrived (a normal move: 2 changes, capture 3, castling and en passant 4); more than 6 changes (the parent wasn't evaluated): <code>Refresh</code></td></tr>
+<tr><td><code>NnueEvaluate</code></td><td><code>Update</code>, then only the output layer: b2 + Σ clamp(us, 0, 255)·W2 + Σ clamp(them, 0, 255)·W2, in int32 (int64 for × 400)</td></tr></table>
+<p><b>Why QA = 255 and QB = 1024?</b> The accumulator is a sum of about 32 W1 weights and must stay inside int16 (max 32,767): with ×255 the worst case is about 11,400, with ×1024 it could overflow. 255 is also the largest value of one byte, which faster SIMD code can use later. The output weights are summed in int32, so they can use the finer ×1024; ×64 made the output about 20 cp off on average.</p>
+<table><tr><th>Measured (my server, 3 s per move)</th><th class="n">Start position</th><th class="n">Italian Game</th></tr>
+<tr><td>v15 (PeSTO)</td><td class="n">depth 18</td><td class="n">depth 18</td></tr>
+<tr><td>float net, rebuilt every time (phase 5)</td><td class="n">14</td><td class="n">13</td></tr>
+<tr><td><b>int16 + incremental (phase 7, v16)</b></td><td class="n"><b>17</b></td><td class="n"><b>17</b></td></tr></table>
+<p>The int16 version differs from the float network by 2.1 cp on average (15 cp at most) for the release net, and is exactly symmetric. The additions of 128 int16 per row are vectorised by the compiler (<code>-march=native</code>); hand-written AVX2 code could add some more speed later.</p>
+
+<h2>17 · Results</h2>
+<table class="wrap"><tr><th>Match against v15</th><th class="n">Games</th><th>Result</th><th class="n">Elo</th></tr>
+<tr><td>float net, slow (phase 5), 5 s + 0.05 s, my server</td><td class="n">472</td><td>+183 =92 −197</td><td class="n">−10 ±28</td></tr>
+<tr><td>int16 + incremental, 5 s + 0.05 s, my server</td><td class="n">183</td><td>+155 =21 −7</td><td class="n">+390 ±73</td></tr>
+<tr><td>v16, compare test 100 ms per move (SPRT passed)</td><td class="n">11</td><td>+8 =3 −0</td><td class="n">+321</td></tr>
+<tr><td>v16, compare test 200 ms per move (SPRT passed)</td><td class="n">30</td><td>+20 =7 −3</td><td class="n">+223</td></tr></table>
+<p>The slow net was already even with v15 while searching 4–5 plies less: its evaluation made up for that depth. Fast, it keeps almost all of v15's depth, so the better evaluation counts in full. Self-play gains are usually larger than gains against other engines; the CCRL-scale rating comes from the gauntlet (<code>ccrltest</code>).</p>
+<table><tr><th>The v16 net on some positions</th><th class="n">cp (White)</th></tr>
+<tr><td>start position / after 1.e4</td><td class="n">+30 / +28</td></tr>
+<tr><td>White a queen up / a knight up / a pawn up</td><td class="n">+1274 / +458 / +61</td></tr>
+<tr><td>K+Q vs K / K+B+N vs K</td><td class="n">+1161 / +750</td></tr>
+<tr><td>K+B vs K (a draw)</td><td class="n">+431</td></tr></table>
+<p>Known weak spots: an extra pawn is worth little to it (random openings in the data), and it does not know that K+B vs K is a draw; the search's insufficient-material rule covers the latter.</p>
+
+<h2>18 · Status and roadmap</h2>
 <table class="wrap"><tr><th>Phase</th><th>What</th><th>Proof that it works</th><th>Status</th></tr>
-<tr><td>1</td><td>feature encoding</td><td>exact indices, start position, 1.e4, 92,884 mirrored positions</td><td class="done">done</td></tr>
-<tr><td>2</td><td>network: forward pass, save/load (float)</td><td>hand-made weights with exact outputs; symmetry; save/load round trip</td><td class="done">done</td></tr>
-<tr><td>3</td><td>data generator: self-play at a low node count, quiet positions + score + result</td><td>read back, counts, sample positions</td><td class="todo">next</td></tr>
-<tr><td>4</td><td>trainer: loss, backpropagation, Adam, batches, threads</td><td>gradient check; overfitting 10 positions to ~0 loss</td><td class="todo"></td></tr>
-<tr><td>5</td><td>the network as the engine's evaluation (behind a switch)</td><td>engine score = trainer score for the same weights</td><td class="todo"></td></tr>
-<tr><td>6</td><td>first match vs v15</td><td>Elo</td><td class="todo"></td></tr>
-<tr><td>7</td><td>speed: incremental accumulator, int16 weights, AVX2</td><td>each fast version = the simple one</td><td class="todo"></td></tr></table>
+<tr><td>1</td><td>feature encoding</td><td>exact indices; 92,884 mirrored positions</td><td class="done">done</td></tr>
+<tr><td>2</td><td>network (float): forward pass, save/load</td><td>hand-made weights; symmetry; round trip</td><td class="done">done</td></tr>
+<tr><td>3</td><td>data generator</td><td>format round trip; quiet positions; same seed = same game</td><td class="done">done</td></tr>
+<tr><td>4</td><td>trainer</td><td>gradient check; overfitting 10 positions; validation loss on real data</td><td class="done">done</td></tr>
+<tr><td>5</td><td>the net in the engine, release folder, embedding</td><td>engine value = network; symmetry; search with the net</td><td class="done">done</td></tr>
+<tr><td>6</td><td>match against v15</td><td>Elo</td><td class="done">done (section 17)</td></tr>
+<tr><td>7</td><td>speed: int16, incremental accumulator</td><td>incremental = rebuild, exactly; int16 ≈ float</td><td class="done">done (v16)</td></tr></table>
+<p><b>Next:</b> the CCRL-scale rating of v16 (gauntlet with stronger opponents, 2850–3100); gen2 data generated <i>with</i> the net (ChessFishDatagen needs an option to load a net); then a bigger network (H = 256 or 512, later king buckets) when more data stops helping; hand-written AVX2 for more speed.</p>
 <div class="tip"><p><b>The rule for the whole project:</b> simple and correct first, fast later. Every fast version is tested against the simple one, which stays as the reference.</p></div>
 
-<h2>14 · Tests</h2>
-<p>The NNUE tests are in <code>tests/Nnue.h</code> and run as two groups in <b>ChessFishTests</b>: "NNUE features" and "NNUE forward". What each one checks, with its expected values, is in the <b>test guide</b> (section "NNUE").</p>
+<h2>19 · Tests</h2>
+<p>The NNUE tests are in <code>tests/Nnue.h</code> and run as five groups in <b>ChessFishTests</b>: "NNUE features", "NNUE forward", "NNUE data", "NNUE trainer" and "NNUE engine". What each test checks, with its expected values, is in the <b>test guide</b> (section "NNUE").</p>
 </div>
 </body></html>

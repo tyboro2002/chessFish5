@@ -31,7 +31,7 @@ td.n { text-align: right; font-variant-numeric: tabular-nums; }
   <div class="band">
     <div class="kicker">ChessFish5 · Tests</div>
     <h1>Test guide</h1>
-    <div class="sub"><b>ChessFishTests</b> checks the parts of the engine that have one right answer: move generation, making moves, the hash, the rules, FEN, the evaluation's symmetry, the search basics, the transposition table, UCI and time handling. This guide explains every test and shows every position it uses.</div>
+    <div class="sub"><b>ChessFishTests</b> checks the parts of the engine that have one right answer: move generation, making moves, the hash, the rules, FEN, the evaluation's symmetry, the search basics, the transposition table, UCI and time handling, and the NNUE evaluation (features, network, data, trainer, engine). This guide explains every test and shows every position it uses.</div>
   </div>
 <pre class="term"><i>$</i> <b>./ChessFishTests</b>
 === move generation ===
@@ -45,8 +45,12 @@ Running perft suite (7 positions)
 === special moves ===       special moves: 23 checks passed
   …
 === time management ===     time management: 9 checks passed
+=== NNUE features ===
+  …                         (five NNUE groups, section 13)
+=== NNUE engine ===
+  Update: 23141 of 23141 positions identical to Refresh (…)
 
-ChessFishTests: all 10 groups passed</pre>
+ChessFishTests: all 15 groups passed</pre>
   <div class="toc">
     <div><b>1</b> Running the tests</div>
     <div><b>2</b> Move generation</div>
@@ -82,6 +86,11 @@ ChessFishTests: all 10 groups passed</pre>
 <tr><td>transposition table</td><td><code>tests/TT.h</code></td><td>store and probe, bounds, replacement, mate scores, resizing; search sanity again with the table on</td><td>~1 s</td></tr>
 <tr><td>UCI</td><td><code>tests/Uci.h</code></td><td>the UCI commands, legal bestmoves, promotions, the Hash and UseTT options</td><td>&lt;1 s</td></tr>
 <tr><td>time management</td><td><code>tests/Uci.h</code></td><td>movetime, a clock, very little time, go infinite + stop</td><td>~4 s</td></tr>
+<tr><td>NNUE features</td><td><code>tests/Nnue.h</code></td><td>the 768 inputs of both views; the mirror test</td><td>~1 s</td></tr>
+<tr><td>NNUE forward</td><td><code>tests/Nnue.h</code></td><td>the float network with hand-made weights; symmetry; save/load</td><td>~1 s</td></tr>
+<tr><td>NNUE data</td><td><code>tests/Nnue.h</code></td><td>the data line format; which positions the generator keeps; one self-play game</td><td>~1 s</td></tr>
+<tr><td>NNUE trainer</td><td><code>tests/Nnue.h</code></td><td>target and loss; the gradient check; overfitting 10 positions; packing; loading data</td><td>~2 s</td></tr>
+<tr><td>NNUE engine</td><td><code>tests/Nnue.h</code></td><td>loading nets (file, memory); the engine's evaluation; int16; the cached accumulator; a search with a net</td><td>~2 s</td></tr>
 </table>
 <p>A failing check prints one line starting with <code>FAIL</code>: what was tested, what came out and what was expected. The last line names every group that failed.</p>
 <div class="tip"><p><b>When to run it:</b> after every change to the engine, before you start a bench. Ten seconds here can save an hour of games with a broken engine.</p></div>
@@ -274,7 +283,7 @@ expect("white O-O", after("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1", { "e1g1" }),
 </div>
 <div class="section pb">
 <h2>13 · NNUE</h2>
-<p>Two groups test the NNUE evaluation (<code>tests/Nnue.h</code>; how the network works is in the NNUE guide). Every test function checks one thing; <code>RunNnueFeatureTests</code> and <code>RunNnueForwardTests</code> call them. A failing check prints what it expected and what it got.</p>
+<p>Five groups test the NNUE evaluation (<code>tests/Nnue.h</code>; how it works is in the NNUE guide). Every test function checks one thing; <code>RunNnueFeatureTests</code>, <code>RunNnueForwardTests</code>, <code>RunNnueDataTests</code>, <code>RunNnueTrainerTests</code> and <code>RunNnueEngineTests</code> call them. A failing check prints what it expected and what it got. None of them needs a net file: tests that need a network make a random one (<code>InitRandom</code>, with non-zero biases where scaling matters) in the temp folder and delete it afterwards. Every test was also checked with a deliberate bug in a copy of the code, to make sure it fails when it should.</p>
 <h3>NNUE features</h3>
 <table class="wrap"><tr><th>Test</th><th>Checks</th><th>Expected</th></tr>
 <tr><td><code>TestNnueFeatureIndex</code></td><td>12 single pieces, each from White's and Black's view (pawns a2/a7, knight g1, kings e1/e8, queen d8)</td><td>e.g. white pawn a2 = 8 (White's view) and 432 (Black's view); "12 of 12 cases correct"</td></tr>
@@ -298,5 +307,33 @@ expect("white O-O", after("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1", { "e1g1" }),
 <tr><td>last neuron</td><td>W1[8][H−1] = 0.5 with W2[H−1] = 2, and with W2[2H−1] = 2</td><td>1.0 / 1.0</td></tr></table>
 <p>Floats are compared with a tolerance of 10<sup>−5</sup> (0.3 + 0.3 is not exactly 0.6 in float). The last-neuron cases catch a loop that stops one neuron early (<code>j &lt; H - 1</code>), which the other cases miss because they use neuron 0.</p>
 <p>T8 uses random weights because hand-made ones leave most of the network at 0: with every weight in play, any mix-up of "us" and "them" changes the output. Not exactly equal, because the same W1 rows are added in another order. With "us" always set to White, it fails at once (−0.28 vs −0.26). T9 deletes its test files afterwards. Reading the good file into a network and then failing on a broken one must not leave the network half overwritten: that check fails if <code>Load</code> reads straight into <code>net</code>.</p>
+
+<h3>NNUE data</h3>
+<table class="wrap"><tr><th>Test</th><th>Checks</th><th>Expected</th></tr>
+<tr><td><code>TestNnueDataToLine</code></td><td>3 positions (draw, White win after 1.e4, Black win in an endgame)</td><td>the exact line <code>&lt;fen&gt; | &lt;score&gt; | &lt;result&gt;</code>, result written as 1 / 0.5 / 0</td></tr>
+<tr><td><code>TestNnueDataFromLineGood</code></td><td>6 valid lines: normal, negative score, no spaces around <code>|</code>, extra spaces, <code>\r</code> at the end</td><td>the right position, score and result</td></tr>
+<tr><td><code>TestNnueDataFromLineBad</code></td><td>15 broken lines: empty, missing or extra <code>|</code>, empty parts, <code>25x</code>, <code>3.5</code>, <code>abc</code>, a score too big for int, results 0.7 / 2 / −1 / nan / "1 1"</td><td>all refused, and the output position left exactly as it was</td></tr>
+<tr><td><code>TestNnueDataRoundTrip</code></td><td>18,300 positions of 100 random games with random scores and results</td><td>ToLine then FromLine gives the same position, score, result and line</td></tr>
+<tr><td><code>TestNnueKeepPosition</code></td><td>12 cases</td><td>kept: quiet moves, a new position. Skipped: mate scores (both sides), in check, captures (both sides), en passant, promotions (both sides), a position seen before</td></tr>
+<tr><td><code>TestNnueSelfPlayGame</code></td><td>one game at depth 4, from a seed</td><td>no kept position in check, no mate scores, no position twice, every result matches how the game ended, an earlier game's position untouched, the same seed gives the same game</td></tr></table>
+
+<h3>NNUE trainer</h3>
+<table class="wrap"><tr><th>Test</th><th>Checks</th><th>Expected</th></tr>
+<tr><td><code>TestNnueLoss</code></td><td>16 hand-calculated values: Sigmoid, Prediction, Loss, ClippedReLUSlope, Target (White / Black to move, λ = 0 and 1, a draw)</td><td>e.g. Target = 0.798 for +400 cp and a White win with White to move, 0.202 for the same line with Black to move</td></tr>
+<tr><td><code>TestNnueGradientCheck</code></td><td>939 gradients (b2, W2, b1, W1 of both views, inactive rows) on 3 positions</td><td>Backward's gradient = the measured slope (loss(w + ε) − loss(w − ε)) / 2ε within 2%; weights next to a clamp corner skipped; gradients add up</td></tr>
+<tr><td><code>TestNnueOverfit</code></td><td>1000 Adam steps on only 10 positions</td><td>the loss drops to almost 0 (about 10<sup>−12</sup>): target, gradients and Adam work together</td></tr>
+<tr><td><code>TestNnuePackUnpack</code></td><td>edge cases (full board, two kings, scores ±32,767) and 55,272 random positions</td><td>packing into 32 bytes and back gives the same features, side to move, score and result</td></tr>
+<tr><td><code>TestNnueLoadDataset</code></td><td>a temp file with 200 positions and 1 broken line, 10% validation</td><td>200 kept, 1 bad line counted, 20 in validation, every position exactly once, shuffled; a missing file refused</td></tr></table>
+
+<h3>NNUE engine</h3>
+<table class="wrap"><tr><th>Test</th><th>Checks</th><th>Expected</th></tr>
+<tr><td><code>TestNnueLoadFromMemory</code></td><td>the bytes of a saved net, and 5 broken blocks</td><td>the same network as from the file; too short, too long, wrong header, wrong H and no data refused, the network unchanged</td></tr>
+<tr><td><code>TestNnueLoadEvalFile</code></td><td>a missing file, an empty path, a good file, then a missing file again</td><td>only the good file loads; a failed load keeps the loaded net</td></tr>
+<tr><td><code>TestNnueEvaluate</code></td><td>55,272 random positions</td><td>the engine's NnueEvaluate (cached accumulator) = QuantizedEvaluate exactly; within a few cp of the float network; a position and its colour-flipped twin get exactly opposite scores</td></tr>
+<tr><td><code>TestNnueQuantized</code></td><td>ToInt16 rounding and clamping; Quantize; QuantizedEvaluate on 55,272 positions</td><td>W1/b1 × 255, W2 × 1024, b2 × 255·1024; on average under 5 cp from the float network (0.8 in practice); exactly symmetric</td></tr>
+<tr><td><code>TestNnueRefresh</code></td><td>36,830 positions</td><td>both cached views = b1 + the int16 rows; the pieces recorded, the cache valid; a new position starts with an invalid cache</td></tr>
+<tr><td><code>TestNnueUpdate</code></td><td>300 random games where the position before a move is evaluated only half the time, plus castling, en passant, a promotion with capture and a null move</td><td>after Update the cache is identical to Refresh: 23,141 of 23,141</td></tr>
+<tr><td><code>TestNnueSearchWithNet</code></td><td><code>Evaluate</code> with and without a net; a search with the net</td><td>PeSTO without a net, the net with one; finds Rd1–d8 mate and plays a legal move</td></tr></table>
+<p>The "NNUE engine" group sets the engine back to PeSTO at the end, so nothing after it is affected. The embedded net itself is not compiled into ChessFishTests; <code>LoadFromMemory</code>, which reads it, is tested.</p>
 </div>
 </body></html>

@@ -14,17 +14,21 @@
 <b>uci</b>
 id name ChessFish5
 id author Tybo Verslype
+option name Hash type spin default 24 min 1 max 4096
+option name Threads type spin default 1 min 1 max 1
 option name UseTT type check default true
 option name Engine type string default MinimaxIterative
-option name Depth type spin default 10 min 1 max 20
+option name Depth type spin default 64 min 1 max 64
+option name EvalFile type string default &lt;embedded&gt;
 uciok
+info string NNUE evaluation: &lt;embedded&gt;
 <b>position startpos moves e2e4 e7e5</b>
 <b>go movetime 1000</b>
-info string time budget 970 ms, max depth 10
-info depth 1 score cp 36
-info depth 2 score cp 0
+info string time budget 970 ms, max depth 64
+info depth 1 score cp 35
+info depth 2 score cp 49
   …
-info depth 8 score cp 6
+info depth 14 score cp 33
 bestmove g1f3</pre>
   <div class="toc">
     <div><b></b><i>Part 1 · Using the engine</i></div>
@@ -133,7 +137,10 @@ bestmove a1a8</pre>
 <table>
 <tr><th style="width:20%">Option</th><th style="width:22%">Values</th><th>What it does</th></tr>
 <tr><td><code>Engine</code></td><td><code>MinimaxIterative</code> (default), <code>Minimax</code></td><td><b>MinimaxIterative</b>: searches depth 1, 2, 3, … until the time is up (normal play). <b>Minimax</b>: searches exactly <code>Depth</code> plies, however long that takes; ignores the clock and prints no <code>info</code> lines.</td></tr>
-<tr><td><code>Depth</code></td><td>1 – 20, default 10</td><td>Maximum depth (MinimaxIterative) or the fixed depth (Minimax). <code>go depth N</code> overrides it for one move.</td></tr>
+<tr><td><code>Depth</code></td><td>1 – 64, default 64 (no cap)</td><td>Maximum depth (MinimaxIterative) or the fixed depth (Minimax). <code>go depth N</code> overrides it for one move.</td></tr>
+<tr><td><code>Hash</code></td><td>1 – 4096 MB, default 24</td><td>Size of the transposition table. The engine answers with <code>info string hash … MB</code> (the size actually used).</td></tr>
+<tr><td><code>Threads</code></td><td>1</td><td>The search uses one thread; the option exists because GUIs and testers send it.</td></tr>
+<tr><td><code>EvalFile</code></td><td>a <code>.nnue</code> file, <code>&lt;embedded&gt;</code> (default), <code>&lt;empty&gt;</code></td><td>The NNUE net used for the evaluation. <code>&lt;embedded&gt;</code> = the net built into the program (v16 on); a file path loads another net; <code>&lt;empty&gt;</code> = the PeSTO evaluation. A file that can't be loaded keeps the current evaluation. The engine reports the result with <code>info string</code>. Details: the NNUE guide.</td></tr>
 <tr><td><code>UseTT</code></td><td><code>true</code> (default) / <code>false</code></td><td>Transposition table on or off. Leave it on; off is only for testing.</td></tr>
 </table>
 <pre class="term"><b>setoption name Engine value Minimax</b>
@@ -165,7 +172,7 @@ info string time budget 2700 ms, max depth 10
 bestmove g8f6</pre>
 <p>60000 ÷ 30 = 2000, plus ¾ × 1000 = 2750, minus 50 = <b>2700 ms</b>. As the clock runs down, every move gets less.</p>
 </div>
-<div class="tip"><p><b>The depth limit also counts.</b> With the default <code>Depth 10</code> the engine stops at depth 10 even if time is left. In slow games, raise <code>Depth</code> (up to 20) or the Lichess bot's <code>--depth</code>, so time and not depth is the limit.</p></div>
+<div class="tip"><p><b>The depth limit:</b> the default <code>Depth 64</code> means no practical cap: the clock (or <code>movetime</code>) decides how deep the engine searches. Lower <code>Depth</code> only to make it weaker or for tests.</p></div>
 
 <h2>6 · What the engine prints</h2>
 <table>
@@ -217,12 +224,11 @@ python3 uci/lichess_bot.py --engine out/build/WSL-GCC-Release/ChessFish5UCI --de
 <p>Things the engine does not do (yet). Most are small additions (section 15 shows how to add an option).</p>
 <table>
 <tr><th style="width:34%">Missing</th><th>Effect</th></tr>
-<tr><td><code>Hash</code> and <code>Threads</code> options</td><td>The transposition table is fixed at 1M entries (~16–24 MB) and the search uses one thread. GUIs that send these options get no error; they are ignored.</td></tr>
+<tr><td>More than one thread</td><td>The search uses one thread; <code>Threads</code> only accepts 1.</td></tr>
 <tr><td>Opening book option</td><td>The engine has an opening book (<code>engines/OpeningBook.h</code>), but UCI play never uses it.</td></tr>
 <tr><td><code>info</code> with <code>pv</code>, <code>nodes</code>, <code>nps</code>, <code>time</code></td><td>GUIs show depth and score only, not the expected line of play or the speed.</td></tr>
 <tr><td><code>go nodes</code>, <code>go mate</code>, <code>ponder</code></td><td>Ignored; the engine doesn't think on the opponent's time.</td></tr>
 <tr><td>Checking the GUI's moves</td><td>Moves after <code>position … moves</code> are played without a legality check. GUIs only send legal moves, so this is fine in practice.</td></tr>
-<tr><td><code>Depth</code> range</td><td>Announced as 1–20, but any number is accepted.</td></tr>
 </table>
 
 <div class="part" style="margin-top:22pt">Part 2 · How it is built</div>
@@ -261,7 +267,8 @@ target_link_libraries(ChessFish5UCI ${PNG_LIBRARIES} ${OPENGL_LIBRARIES} X11 Thr
 <tr><td><code>uci/UCIEngine.h</code></td><td><code>RunUCI()</code>: the UCI loop: reading commands, setting up positions, time budget, search thread, output (section 12).</td></tr>
 <tr><td><code>engines/General.h</code></td><td><code>EngineType</code> and <code>RunEngine()</code>: picks the engine (Minimax, MinimaxIterative, Random, MonteCarlo) and the opening book.</td></tr>
 <tr><td><code>engines/Minimax.h</code></td><td>The search: iterative deepening, alpha-beta, null-move pruning, quiescence search, move ordering, time control and <code>g_stopRequested</code>.</td></tr>
-<tr><td><code>engines/Utils.h</code></td><td><code>EvaluateMaterial()</code> (the evaluation), piece values, killer moves and history heuristic.</td></tr>
+<tr><td><code>engines/Utils.h</code></td><td><code>EvaluateMaterial()</code> (the PeSTO evaluation, used when no net is loaded), piece values, killer moves and history heuristic.</td></tr>
+<tr><td><code>nnue/Evaluate.h</code>, <code>nnue/release/</code></td><td>The NNUE evaluation the search uses (v16 on): loading nets, the embedded net, the int16 network and the cached accumulator. The released nets. See the NNUE guide.</td></tr>
 <tr><td><code>engines/PeSTO.h</code></td><td>PeSTO piece-square tables for middlegame and endgame.</td></tr>
 <tr><td><code>engines/TranspositionTable.h</code></td><td>The transposition table, mate-score constants.</td></tr>
 <tr><td><code>Board.h</code>, <code>Zobrist.h</code></td><td><code>GameState</code> (bitboards, side to move, castling, en passant, clocks, position history) and the Zobrist hash keys.</td></tr>
@@ -314,7 +321,7 @@ target_link_libraries(ChessFish5UCI ${PNG_LIBRARIES} ${OPENGL_LIBRARIES} X11 Thr
   <text x="24" y="129"><tspan font-weight="700">MinimaxChooseMoveIterative</tspan> · depth 1, 2, 3 …</text>
   <text x="24" y="179"><tspan font-weight="700">MinimaxChooseMove</tspan> · root: try every move</text>
   <text x="24" y="229"><tspan font-weight="700">Minimax</tspan> · alpha-beta, null move, TT (recursive)</text>
-  <text x="24" y="279"><tspan font-weight="700">Quiescence</tspan> → <tspan font-weight="700">EvaluateMaterial</tspan></text>
+  <text x="24" y="279"><tspan font-weight="700">Quiescence</tspan> → <tspan font-weight="700">Evaluate (NNUE)</tspan></text>
   <g stroke="#5b6069" stroke-width="1.5" marker-end="url(#b)">
     <line x1="160" y1="42" x2="160" y2="57"/><line x1="160" y1="92" x2="160" y2="107"/><line x1="160" y1="142" x2="160" y2="157"/>
     <line x1="160" y1="192" x2="160" y2="207"/><line x1="160" y1="242" x2="160" y2="257"/>
@@ -335,9 +342,9 @@ target_link_libraries(ChessFish5UCI ${PNG_LIBRARIES} ${OPENGL_LIBRARIES} X11 Thr
 <tr><td><b>Alpha-beta</b></td><td>Minimax that skips moves which can't change the result. Scores are from White's side: White maximises, Black minimises.</td></tr>
 <tr><td><b>Move ordering</b></td><td>Good moves first make alpha-beta skip more: table move, captures (most valuable victim, least valuable attacker), queen promotions, killer moves, history; under-promotions last.</td></tr>
 <tr><td><b>Transposition table</b></td><td>Stores results by Zobrist hash, so a position reached through another move order isn't searched again. Also gives the best move to try first.</td></tr>
-<tr><td><b>Null-move pruning</b></td><td>At depth ≥ 3, not in check, with at least one piece: let the side to move "pass". If it is still winning, skip a full search of this position (R = 2).</td></tr>
+<tr><td><b>Null-move pruning</b></td><td>At depth ≥ 3, not in check, with at least one piece: let the side to move "pass". If it is still winning, skip a full search of this position (reduction R = 3 + depth/4).</td></tr>
 <tr><td><b>Quiescence search</b></td><td>At depth 0 it keeps searching captures and queen promotions until the position is quiet, so it never stops in the middle of an exchange. In check it searches every move.</td></tr>
-<tr><td><b>Evaluation</b></td><td><code>EvaluateMaterial()</code>: PeSTO material and piece-square tables, blended between middlegame and endgame by game phase, minus 10 per isolated pawn. In centipawns, White minus Black.</td></tr>
+<tr><td><b>Evaluation</b></td><td><code>Evaluate()</code>: the NNUE net (v16 on: a small neural network, see the NNUE guide) if one is loaded, otherwise <code>EvaluateMaterial()</code> (PeSTO tables blended by game phase, isolated pawns, king shelter, mop-up). In centipawns from White's side.</td></tr>
 <tr><td><b>Draws and mates</b></td><td>Threefold repetition, 50-move rule and insufficient material score 0. Mate scores are 1 000 000 + remaining depth, so a faster mate scores higher.</td></tr>
 </table>
 <p>Time control: the search compares the clock with its deadline every 16 positions (<code>SearchTimeUp()</code>). An interrupted search returns nothing; the result of the last complete step is used.</p>
