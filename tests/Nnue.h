@@ -907,6 +907,42 @@ inline bool TestNnueSearchWithNet(const std::string &netFile) {
     return ok;
 }
 
+// LoadFromMemory (what the embedded net uses): the bytes of a saved net give exactly the same network as Load from
+// the file; a block that is too short, too long or has a wrong header is refused and leaves the network unchanged.
+inline bool TestNnueLoadFromMemory(const std::string &netFile) {
+    bool ok = true;
+    std::vector<unsigned char> bytes;
+    {
+        std::ifstream in(netFile, std::ios::binary);
+        bytes.assign(std::istreambuf_iterator<char>(in), {});
+    }
+    auto fromFile = std::make_unique<nnue::Network>();
+    auto fromMemory = std::make_unique<nnue::Network>();
+    nnue::Clear(*fromMemory);
+    if (bytes.size() != nnue::NET_FILE_BYTES) { std::cout << "  test net has " << bytes.size() << " bytes\n"; ok = false; }
+    if (!nnue::Load(*fromFile, netFile)) { std::cout << "  Load could not read the test net\n"; ok = false; }
+    if (!nnue::LoadFromMemory(*fromMemory, bytes.data(), bytes.size())) { std::cout << "  LoadFromMemory refused a good block\n"; ok = false; }
+    else if (std::memcmp(fromFile.get(), fromMemory.get(), sizeof(nnue::Network)) != 0) {
+        std::cout << "  LoadFromMemory gives a different network than Load\n"; ok = false;
+    }
+
+    // Broken blocks: each must be refused, and fromMemory must stay the good network.
+    std::vector<unsigned char> longer = bytes; longer.push_back(0);
+    std::vector<unsigned char> wrongMagic = bytes; wrongMagic[0] = 'X';
+    std::vector<unsigned char> wrongH = bytes; wrongH[4] ^= 1;
+    const std::pair<const std::vector<unsigned char> *, const char *> broken[] = {
+        { &longer, "one byte too long" }, { &wrongMagic, "wrong header" }, { &wrongH, "wrong H" } };
+    for (const auto &[block, what] : broken)
+        if (nnue::LoadFromMemory(*fromMemory, block->data(), block->size())) { std::cout << "  LoadFromMemory accepted a block with " << what << "\n"; ok = false; }
+    if (nnue::LoadFromMemory(*fromMemory, bytes.data(), bytes.size() - 1)) { std::cout << "  LoadFromMemory accepted a block one byte too short\n"; ok = false; }
+    if (nnue::LoadFromMemory(*fromMemory, nullptr, 0)) { std::cout << "  LoadFromMemory accepted no data\n"; ok = false; }
+    if (std::memcmp(fromFile.get(), fromMemory.get(), sizeof(nnue::Network)) != 0) { std::cout << "  a refused block changed the network\n"; ok = false; }
+
+    std::cout << "  LoadFromMemory: same network as from the file; too short, too long, wrong header, wrong H and no data refused"
+              << (ok ? "" : " FAILED") << "\n";
+    return ok;
+}
+
 inline bool RunNnueEngineTests() {
     namespace fs = std::filesystem;
     const std::string netFile = (fs::temp_directory_path() / "chessfish_nnue_engine_test.nnue").string();
@@ -915,6 +951,7 @@ inline bool RunNnueEngineTests() {
     if (!nnue::Save(*net, netFile)) { std::cout << "  could not write the test net " << netFile << "\n"; return false; }
 
     bool ok = true;
+    ok &= TestNnueLoadFromMemory(netFile);
     ok &= TestNnueLoadEvalFile(netFile);
     if (nnue::g_net) {                     // the next two need a loaded net
         ok &= TestNnueEvaluate();

@@ -34,16 +34,20 @@ work="$(mktemp -d /tmp/chessfish-win-XXXXXX)"
 trap 'rm -rf "$work"' EXIT
 printf '#include "uci/UCIEngine.h"\nint main() { return RunUCI(); }\n' > "$work/main.cpp"
 
+# The NNUE net built into every program (the same file as NNUE_RELEASE_NET in CMakeLists.txt)
+net="$project/nnue/release/v16nnue-768-2x128-1.nnue"
+[ -f "$net" ] || { echo "NNUE net missing: $net"; exit 1; }
+
 mkdir -p "$out"
 for level in x86-64-v2 x86-64-v3; do
     exe="$out/ChessFish5-$version-windows-$level.exe"
     echo "Building $exe"
-    "$cxx" -std=c++23 -O3 -march="$level" -DNDEBUG -DUCI -I"$project" "$work/main.cpp" \
+    "$cxx" -std=c++23 -O3 -march="$level" -DNDEBUG -DUCI -DNNUE_EMBED_FILE="\"$net\"" -I"$project" "$work/main.cpp" \
         -static -s -o "$exe"
 
     bin="$out/ChessFish5-$version-linux-$level"
     echo "Building $bin"
-    g++ -std=c++23 -O3 -march="$level" -DNDEBUG -DUCI -I"$project" "$work/main.cpp" \
+    g++ -std=c++23 -O3 -march="$level" -DNDEBUG -DUCI -DNNUE_EMBED_FILE="\"$net\"" -I"$project" "$work/main.cpp" \
         -static -pthread -s -o "$bin"
 done
 echo "Done. Test in PowerShell: .\\out\\release\\ChessFish5-$version-windows-x86-64-v2.exe   or in WSL: out/release/ChessFish5-$version-linux-x86-64-v2   then type: uci"

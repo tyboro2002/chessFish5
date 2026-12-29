@@ -27,10 +27,11 @@ static int RunUCI() {
     bool uciUseBook = false;
     bool uciUseTT = true;
 
-    // NNUE: load the default net (set by CMake) right away; without a net the engine uses PeSTO.
+    // NNUE: load a net right away. First the net built into the program (NNUE_EMBED_FILE), otherwise the default
+    // file (NNUE_DEFAULT_NET), otherwise none: then the engine uses PeSTO.
     // The result is reported as an "info string" after "uciok" (GUIs expect nothing before "uci").
-    const std::string defaultNet = NNUE_DEFAULT_NET;
-    const bool defaultNetLoaded = nnue::LoadEvalFile(defaultNet);
+    const std::string defaultNet = nnue::HasEmbeddedNet() ? std::string("<embedded>") : std::string(NNUE_DEFAULT_NET);
+    const bool defaultNetLoaded = nnue::HasEmbeddedNet() ? nnue::LoadEmbeddedNet() : nnue::LoadEvalFile(defaultNet);
     auto netInfo = []() {
         return nnue::g_net ? "info string NNUE evaluation: " + nnue::g_netFile
                            : std::string("info string no NNUE net loaded: using the PeSTO evaluation");
@@ -147,8 +148,12 @@ static int RunUCI() {
                 } else if (optName == "Depth") {
                     try { uciDepth = std::stoi(optValue); } catch(...) {}
                 } else if (optName == "EvalFile") {
-                    // "<empty>" (or nothing) = no net: PeSTO. A file that can't be loaded keeps the current net.
+                    // "<empty>" (or nothing) = no net: PeSTO. "<embedded>" = the net built into the program.
+                    // A file (or embedded net) that can't be loaded keeps the current evaluation.
                     if (optValue.empty() || optValue == "<empty>") nnue::g_net.reset();
+                    else if (optValue == "<embedded>") {
+                        if (!nnue::LoadEmbeddedNet()) out("info string this program has no embedded net (keeping the current evaluation)");
+                    }
                     else if (!nnue::LoadEvalFile(optValue)) out("info string could not load " + optValue + " (keeping the current evaluation)");
                     out(netInfo());
                 }

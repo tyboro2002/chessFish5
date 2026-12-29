@@ -12,6 +12,7 @@
 #include <memory>
 #include <random>
 #include <string>
+#include <vector>
 #include "Features.h"
 
 namespace nnue {
@@ -103,7 +104,7 @@ namespace nnue {
     }
 
     // Save / load: header "CFN1" (4 bytes) + H as int32, then W1, b1, W2, b2 as raw floats.
-    // Return false on any error (file not found, wrong header, wrong H, file too short).
+    // Return false on any error (file not found, wrong header, wrong H, file too short or too long).
     // The file is ChessFish5's own binary format (no standard type); use the extension .nnue, e.g. nnue/nets/cf-001.nnue.
     // Floats are written as raw bytes, little-endian on x86/x64, so a file works on any PC with the same float layout.
     // The file format rules, checked when compiling: on a CPU where they don't hold, the build stops
@@ -128,27 +129,39 @@ namespace nnue {
         return f.good();                                   // false if any write failed (e.g. disk full)
     }
 
+    // The size of a network file: "CFN1" + H, then W1, b1, W2 and b2 (394,764 bytes for H = 128).
+    constexpr std::size_t NET_FILE_BYTES = 4 + sizeof(int32_t) + sizeof(Network::W1) + sizeof(Network::b1) +
+                                           sizeof(Network::W2) + sizeof(Network::b2);
+
+    // Reads a network from a block of bytes in the file format above (a file read into memory, or the net that is
+    // embedded in the program). Returns false, and leaves `net` unchanged, if the block is not exactly one of our
+    // networks: wrong header, wrong H, too short or too long.
+    inline bool LoadFromMemory(Network& net, const unsigned char* data, std::size_t size) {
+        if (data == nullptr || size != NET_FILE_BYTES) return false;   // too short or too long
+        if (std::memcmp(data, "CFN1", 4) != 0) return false;            // not one of our files
+        int32_t h = 0;
+        std::memcpy(&h, data + 4, sizeof(h));
+        if (h != H) return false;                                       // made for another hidden size
+
+        // Copy into a separate network first and only then into `net`: `net` changes only when all checks passed.
+        auto tmp = std::make_unique<Network>();                         // too big for the stack
+        const unsigned char* p = data + 4 + sizeof(h);
+        std::memcpy(tmp->W1, p, sizeof(tmp->W1)); p += sizeof(tmp->W1);
+        std::memcpy(tmp->b1, p, sizeof(tmp->b1)); p += sizeof(tmp->b1);
+        std::memcpy(tmp->W2, p, sizeof(tmp->W2)); p += sizeof(tmp->W2);
+        std::memcpy(&tmp->b2, p, sizeof(tmp->b2));
+        net = *tmp;                                                     // success: copy the whole network at once
+        return true;
+    }
+
     inline bool Load(Network& net, const std::string& path) {
         std::ifstream f(path, std::ios::binary);
         if (!f) return false;                              // file not found / not readable
-
-        char magic[4];
-        int32_t h = 0;
-        f.read(magic, 4);
-        f.read(reinterpret_cast<char*>(&h), sizeof(h));
-        if (!f || std::memcmp(magic, "CFN1", 4) != 0) return false;   // not one of our files
-        if (h != H) return false;                          // made for another hidden size
-
-        // Read into a separate network first, so a file that ends early can't leave `net` half overwritten:
-        // `net` only changes when everything was read. (Extra cost: one 384 KB copy, once per load.)
-        auto tmp = std::make_unique<Network>();            // too big for the stack
-        f.read(reinterpret_cast<char*>(tmp->W1), sizeof(tmp->W1));
-        f.read(reinterpret_cast<char*>(tmp->b1), sizeof(tmp->b1));
-        f.read(reinterpret_cast<char*>(tmp->W2), sizeof(tmp->W2));
-        f.read(reinterpret_cast<char*>(&tmp->b2), sizeof(tmp->b2));
-        if (!f) return false;                              // the file ended too early: `net` is unchanged
-        net = *tmp;                                        // success: copy the whole network at once
-        return true;
+        // The whole file into memory (one byte more than a network, so a file that is too long is noticed),
+        // then the same checks as for an embedded net. A failed load leaves `net` unchanged.
+        std::vector<unsigned char> bytes(NET_FILE_BYTES + 1);
+        f.read(reinterpret_cast<char*>(bytes.data()), (std::streamsize)bytes.size());
+        return LoadFromMemory(net, bytes.data(), (std::size_t)f.gcount());
     }
 
 } // namespace nnue
