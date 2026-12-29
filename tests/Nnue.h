@@ -8,6 +8,9 @@
 #include "Eval.h"              // ColourFlipped (for test T8)
 #include "../nnue/Features.h"
 #include "../nnue/Network.h"
+#include "../nnue/datagen/Data.h"
+#include "../nnue/datagen/SelfPlay.h"
+#include <set>
 
 // FeatureIndex: one piece on one square, seen from White's and from Black's side.
 inline bool TestNnueFeatureIndex() {
@@ -318,5 +321,207 @@ inline bool RunNnueForwardTests() {
     ok &= TestNnueForwardHandWeights();
     ok &= TestNnueSymmetry();
     ok &= TestNnueSaveLoad();
+    return ok;
+}
+
+// ---- NNUE data (phase 3a): one training example per text line, "<fen> | <score> | <result>" ----
+
+// ToLine: exact text for a few hand-made examples (score and result from White's view).
+inline bool TestNnueDataToLine() {
+    bool ok = true;
+    struct Case { const char *fen; int score; float result; const char *expected; };
+    const Case cases[] = {
+        { "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", 25, 0.5f,
+          "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1 | 25 | 0.5" },
+        { "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1", -140, 1.0f,
+          "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1 | -140 | 1" },
+        { "4k3/8/8/8/8/8/8/4K2R w K - 12 40", 0, 0.0f,
+          "4k3/8/8/8/8/8/8/4K2R w K - 12 40 | 0 | 0" },
+    };
+    int passed = 0;
+    for (const Case &c : cases) {
+        nnue::TrainingPos p;
+        p.st = FromFen(c.fen); p.score = c.score; p.result = c.result;
+        const std::string got = nnue::ToLine(p);
+        if (got == c.expected) { ++passed; continue; }
+        std::cout << "  ToLine: expected \"" << c.expected << "\"\n          got      \"" << got << "\"\n";
+        ok = false;
+    }
+    std::cout << "  ToLine: " << passed << " of " << std::size(cases) << " lines exact\n";
+    return ok;
+}
+
+// FromLine on valid lines: the right score, result and position, also with other spacing and a '\r' at the end
+// (a file with Windows line endings read on Linux).
+inline bool TestNnueDataFromLineGood() {
+    bool ok = true;
+    const std::string start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+    struct Case { std::string line; int score; float result; const char *what; };
+    const Case cases[] = {
+        { start + " | 25 | 0.5",     25, 0.5f, "normal line" },
+        { start + " | -140 | 1",   -140, 1.0f, "negative score, White won" },
+        { start + " | 0 | 0",         0, 0.0f, "zero score, Black won" },
+        { start + "|7|1",              7, 1.0f, "no spaces around '|'" },
+        { start + "  |  33  |  0.5  ", 33, 0.5f, "extra spaces" },
+        { start + " | 25 | 0.5\r",   25, 0.5f, "'\\r' at the end" },
+    };
+    int passed = 0;
+    for (const Case &c : cases) {
+        nnue::TrainingPos p;
+        if (!nnue::FromLine(c.line, p)) { std::cout << "  FromLine refused a valid line (" << c.what << ")\n"; ok = false; continue; }
+        if (p.score != c.score || p.result != c.result || ToFen(p.st) != start) {
+            std::cout << "  FromLine (" << c.what << "): got score " << p.score << ", result " << p.result
+                      << ", fen " << ToFen(p.st) << "\n";
+            ok = false; continue;
+        }
+        ++passed;
+    }
+    std::cout << "  FromLine, valid lines: " << passed << " of " << std::size(cases) << " read correctly\n";
+    return ok;
+}
+
+// FromLine on broken lines: every one must be refused, and `out` must stay exactly as it was.
+inline bool TestNnueDataFromLineBad() {
+    bool ok = true;
+    const std::string fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+    const std::pair<std::string, const char *> cases[] = {
+        { "",                              "empty line" },
+        { fen,                             "no '|' at all" },
+        { fen + " | 25",                   "only one '|'" },
+        { fen + " | 25 | 0.5 | 3",         "three '|'" },
+        { fen + " |  | 0.5",               "empty score" },
+        { fen + " | 25 | ",                "empty result" },
+        { fen + " | 25x | 0.5",            "garbage after the score" },
+        { fen + " | 3.5 | 0.5",            "score not a whole number" },
+        { fen + " | abc | 0.5",            "score not a number" },
+        { fen + " | 99999999999 | 0.5",    "score too big for int" },
+        { fen + " | 25 | 0.7",             "result not 0, 0.5 or 1" },
+        { fen + " | 25 | 2",               "result 2" },
+        { fen + " | 25 | -1",              "result -1" },
+        { fen + " | 25 | nan",             "result nan" },
+        { fen + " | 25 | 1 1",             "two numbers as result" },
+    };
+    int passed = 0;
+    for (const auto &[line, what] : cases) {
+        nnue::TrainingPos p;
+        p.st = FromFen("4k3/8/8/8/8/8/8/4K3 w - - 0 1"); p.score = 12345; p.result = 0.5f;   // marker values
+        const bool accepted = nnue::FromLine(line, p);
+        const bool untouched = p.score == 12345 && p.result == 0.5f && ToFen(p.st) == "4k3/8/8/8/8/8/8/4K3 w - - 0 1";
+        if (!accepted && untouched) { ++passed; continue; }
+        std::cout << "  FromLine (" << what << "): " << (accepted ? "accepted" : "refused but changed `out`") << "\n";
+        ok = false;
+    }
+    std::cout << "  FromLine, broken lines: " << passed << " of " << std::size(cases) << " refused\n";
+    return ok;
+}
+
+// Round trip on many random positions with random scores and results: ToLine, then FromLine, must give
+// back the same position, score and result (and the same line again).
+inline bool TestNnueDataRoundTrip() {
+    bool ok = true;
+    std::mt19937 rng(99);
+    const float results[3] = { 0.0f, 0.5f, 1.0f };
+    long positions = 0, bad = 0;
+    ForEachRandomPosition(100, 200, [&](const GameState &s) {
+        ++positions;
+        nnue::TrainingPos p;
+        p.st = s;
+        p.score = (int)(rng() % 6001) - 3000;   // -3000 .. 3000
+        p.result = results[rng() % 3];
+        const std::string line = nnue::ToLine(p);
+        nnue::TrainingPos q;
+        const bool same = nnue::FromLine(line, q) && q.score == p.score && q.result == p.result &&
+                          ToFen(q.st) == ToFen(p.st) && nnue::ToLine(q) == line;
+        if (!same && ++bad <= 5) std::cout << "  round trip failed for: " << line << "\n";
+    });
+    if (bad) { std::cout << "  " << bad << " of " << positions << " positions failed the round trip\n"; ok = false; }
+    std::cout << "  round trip: " << positions - bad << " of " << positions << " random positions identical\n";
+    return ok;
+}
+
+// KeepPosition: which positions the data generator keeps. Quiet ones only: not in check, the best move is not a
+// capture / en passant / promotion, no mate score, and not a position that already occurred in this game.
+inline bool TestNnueKeepPosition() {
+    bool ok = true;
+    struct Case { const char *what; GameState st; const char *from, *to; int score; bool keep; };
+    GameState again = StartPosition();   // Nf3 Nf6 Ng1 Ng8: the start position for the second time
+    for (const char *mv : { "g1f3", "g8f6", "f3g1", "f6g8" })
+        MovePiece(again, SquareFromName(mv), SquareFromName(mv, 2));
+    GameState fresh = StartPosition();   // Nf3 Nf6: a new position
+    for (const char *mv : { "g1f3", "g8f6" })
+        MovePiece(fresh, SquareFromName(mv), SquareFromName(mv, 2));
+    const Case cases[] = {
+        { "start position, e2e4",            StartPosition(), "e2", "e4", 20, true },
+        { "quiet pawn push next to a pawn",  FromFen("4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 1"), "e4", "e5", 0, true },
+        { "new position after Nf3 Nf6",      fresh, "e2", "e4", 0, true },
+        { "mate score for White",            StartPosition(), "e2", "e4", MATE_THRESHOLD + 5, false },
+        { "mate score for Black",            StartPosition(), "e2", "e4", -(MATE_THRESHOLD + 5), false },
+        { "in check",                        FromFen("4k3/8/8/8/8/8/8/R3K2r w - - 0 1"), "e1", "d2", 0, false },
+        { "white capture",                   FromFen("4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 1"), "e4", "d5", 0, false },
+        { "black capture",                   FromFen("4k3/8/8/3p4/4P3/8/8/4K3 b - - 0 1"), "d5", "e4", 0, false },
+        { "en passant",                      FromFen("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1"), "e5", "d6", 0, false },
+        { "white promotion",                 FromFen("4k3/P7/8/8/8/8/8/4K3 w - - 0 1"), "a7", "a8", 0, false },
+        { "black promotion",                 FromFen("4k3/8/8/8/8/8/p7/4K3 b - - 0 1"), "a2", "a1", 0, false },
+        { "position seen before (repetition)", again, "e2", "e4", 0, false },
+    };
+    int passed = 0;
+    for (const Case &c : cases) {
+        const bool got = nnue::KeepPosition(c.st, SquareFromName(c.from), SquareFromName(c.to), c.score);
+        if (got == c.keep) { ++passed; continue; }
+        std::cout << "  KeepPosition (" << c.what << "): expected " << (c.keep ? "keep" : "skip")
+                  << ", got " << (got ? "keep" : "skip") << "\n";
+        ok = false;
+    }
+    std::cout << "  KeepPosition: " << passed << " of " << std::size(cases) << " cases correct\n";
+    return ok;
+}
+
+// One short self-play game (depth 4): only quiet, non-repeated positions with real scores, one result for the
+// whole game that matches how it ended, and the same seed gives exactly the same game again.
+inline bool TestNnueSelfPlayGame() {
+    bool ok = true;
+    nnue::SelfPlaySettings set;
+    set.depth = 4;                                   // fast; the program uses more
+    std::vector<nnue::TrainingPos> first, second;
+    first.push_back({ StartPosition(), 77, 0.0f });  // an "earlier game": must not be touched
+    std::mt19937 rng1(2024), rng2(2024);
+    const EndGameResult end = nnue::PlaySelfPlayGame(set, rng1, first);
+    nnue::PlaySelfPlayGame(set, rng2, second);
+
+    const float expected = end == EndGameResult::BlackCheckmated ? 1.0f
+                         : end == EndGameResult::WhiteCheckmated ? 0.0f : 0.5f;
+    if (first[0].score != 77 || first[0].result != 0.0f) { std::cout << "  self-play changed an earlier game's position\n"; ok = false; }
+    if (first.size() < 11) { std::cout << "  self-play kept only " << first.size() - 1 << " positions\n"; ok = false; }
+
+    std::set<std::string> boards;                    // board + side to move + castling: each may occur only once
+    for (std::size_t i = 1; i < first.size(); ++i) {
+        const nnue::TrainingPos &p = first[i];
+        const std::string fen = ToFen(p.st);
+        if (IsInCheck(p.st, p.st.whiteToMove)) { std::cout << "  kept a position in check: " << fen << "\n"; ok = false; }
+        if (std::abs(p.score) > MATE_THRESHOLD) { std::cout << "  kept a mate score: " << nnue::ToLine(p) << "\n"; ok = false; }
+        if (p.result != expected) { std::cout << "  wrong result " << p.result << " (expected " << expected << "): " << fen << "\n"; ok = false; }
+        const std::size_t third = fen.find(' ', fen.find(' ', fen.find(' ') + 1) + 1);   // end of the castling field
+        const std::string board = fen.substr(0, third);
+        if (!boards.insert(board).second) { std::cout << "  kept a repeated position: " << fen << "\n"; ok = false; }
+    }
+
+    bool same = second.size() + 1 == first.size();
+    for (std::size_t i = 0; same && i < second.size(); ++i)
+        same = nnue::ToLine(second[i]) == nnue::ToLine(first[i + 1]);
+    if (!same) { std::cout << "  the same seed gave a different game\n"; ok = false; }
+
+    std::cout << "  self-play game (depth 4): " << first.size() - 1 << " positions kept, result " << expected
+              << (same ? ", same seed = same game" : "") << (ok ? "" : ", FAILED") << "\n";
+    return ok;
+}
+
+inline bool RunNnueDataTests() {
+    bool ok = true;
+    ok &= TestNnueDataToLine();
+    ok &= TestNnueDataFromLineGood();
+    ok &= TestNnueDataFromLineBad();
+    ok &= TestNnueDataRoundTrip();
+    ok &= TestNnueKeepPosition();
+    ok &= TestNnueSelfPlayGame();
     return ok;
 }

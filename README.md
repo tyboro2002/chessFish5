@@ -7,8 +7,9 @@ It plays in any UCI chess GUI (Cute Chess, Arena, BanksiaGUI, ...) or on Lichess
 
 ## Strength
 
-About **2400** on the CCRL Blitz scale (own estimate). v11 scored 2339 in a gauntlet against CCRL-rated engines
-(Stash, WyldChess, Drofa) at CCRL-like conditions; v12 and v13 each gained about +40 Elo in self-play since.
+About **2650–2700** on the CCRL Blitz scale (own estimate). In a gauntlet against CCRL-rated engines (Drofa, Stash,
+WyldChess) at CCRL-like conditions (10s+0.1s, 256 MB hash), v13 scored about 2450 and v14 about 2650 (2619–2676,
+800 games). v15 gained about +47 Elo over v14 in self-play.
 
 ## Features
 
@@ -19,9 +20,11 @@ About **2400** on the CCRL Blitz scale (own estimate). v11 scored 2339 in a gaun
 **Search**
 - Iterative deepening, alpha-beta with principal variation search (PVS)
 - Transposition table (Zobrist hashing), configurable size
-- Quiescence search (captures)
-- Null move pruning (R = 2)
-- Late move reductions (LMR) for late quiet moves
+- Aspiration windows (from depth 5)
+- Quiescence search (captures), with SEE pruning of losing captures
+- Null move pruning (R = 3 + depth/4)
+- Reverse futility pruning (RFP) and late move pruning (LMP) near the leaves
+- Late move reductions (LMR), logarithmic in depth and move number
 - Draw detection: repetition (2nd occurrence in the search), 50-move rule, insufficient material
 
 **Move ordering**
@@ -88,6 +91,8 @@ Guides for the engine and every test tool are in [`docs/`](docs/README.md).
 
 | Version | Change |
 |---|---|
+| v15 | Aspiration windows |
+| v14 | Pruning: logarithmic LMR, stronger null move, RFP, LMP, SEE pruning in quiescence |
 | v13 | Move ordering: history penalty, countermove, SEE |
 | v12 | Time management: more moves expected early in the game |
 | v11 | Time management, no depth cap |

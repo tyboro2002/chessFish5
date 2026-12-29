@@ -28,6 +28,7 @@ int main() {
         { "time management", RunTimeTests },
         { "NNUE features", RunNnueFeatureTests },
         { "NNUE forward", RunNnueForwardTests },
+        { "NNUE data", RunNnueDataTests },
     };
     int failed = 0;
     std::vector<std::string> failedNames;

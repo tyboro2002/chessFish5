@@ -152,3 +152,15 @@ target_compile_definitions(ChessFishTiming PRIVATE
     TIMING_RESULTS_DIR="${CMAKE_SOURCE_DIR}/timing/results"
     TIMING_PROJECT_DIR="${CMAKE_SOURCE_DIR}")
 target_link_libraries(ChessFishTiming Threads::Threads)
+
+# NNUE data generator (phase 3): self-play games -> training positions "<fen> | <score> | <result>".
+# Run: ChessFishDatagen [games] [depth] [seed] [file]  (see nnue/datagen/main_datagen.cpp).
+# A file name without a folder goes into nnue/data/ of this project (git-ignored).
+add_executable(ChessFishDatagen nnue/datagen/main_datagen.cpp)
+target_compile_options(ChessFishDatagen PRIVATE
+    $<$<CONFIG:Release>:-O3>
+    $<$<CONFIG:RelWithDebInfo>:-O3>
+    $<$<CONFIG:Release>:-march=native>
+    $<$<CONFIG:RelWithDebInfo>:-march=native>
+)
+target_compile_definitions(ChessFishDatagen PRIVATE DATAGEN_DATA_DIR="${CMAKE_SOURCE_DIR}/nnue/data")
