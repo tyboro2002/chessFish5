@@ -7,7 +7,9 @@
 // but the search works with scores from WHITE's view, like EvaluateMaterial. A sign mistake here makes the engine
 // play the worst moves it can find; the symmetry test catches it.
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include "Network.h"
@@ -48,6 +50,138 @@ namespace nnue {
     inline std::unique_ptr<Network> g_net;   // empty = no network loaded: the engine uses PeSTO
     inline std::string g_netFile;            // the file it came from, or "<embedded>" (for "info string" messages)
 
+    // ---- Phase 7a: the int16 version of the network, made from the float one when a net is loaded ----
+    // The engine computes with whole numbers: half the memory of floats, and the CPU adds 16 of them at once (AVX2).
+    // Scales: the first layer (W1, b1) x QA, so clamp(0, 1) becomes clamp(0, QA); the output weights W2 x QB.
+    // The output then comes out QA * QB times too big: NnueEvaluate divides it back (phase 7e).
+    // QB must be large: x64 made the output about 20 cp off on average, x1024 about 2.5 cp.
+    constexpr int QA = 255;
+    constexpr int QB = 1024;
+
+    struct QNet {
+        alignas(64) int16_t W1[NUM_FEATURES][H];   // alignas(64): every row starts on a cache line (fast to load)
+        alignas(64) int16_t b1[H];
+        alignas(64) int16_t W2[2 * H];
+        int32_t b2;                                // x QA x QB: too big for int16
+    };
+    inline std::unique_ptr<QNet> g_qnet;           // made together with g_net (see the TODOs in the Load functions)
+
+    // A float -> the nearest int16 (round, and clamp to -32767..32767 so nothing wraps around).
+    inline int16_t ToInt16(float x) {
+        return (int16_t)std::clamp(std::lround(x), -32767L, 32767L);
+    }
+
+    // Fills `q` from the float network: W1 and b1 times QA, W2 times QB (each with ToInt16), b2 times QA * QB
+    // (as int32_t: std::lround).
+    inline void Quantize(const Network& net, QNet& q) {
+        for (int f = 0; f < NUM_FEATURES; ++f)
+            for (int j = 0; j < H; ++j)
+                q.W1[f][j] = ToInt16(net.W1[f][j] * QA);
+        for (int j = 0; j < H; ++j) q.b1[j] = ToInt16(net.b1[j] * QA);
+        for (int j = 0; j < 2 * H; ++j) q.W2[j] = ToInt16(net.W2[j] * QB);
+        q.b2 = (int32_t)std::lround(net.b2 * QA * QB);
+    }
+
+    // The int16 network's evaluation computed from scratch (no cache), in centipawns from WHITE's view.
+    // A reference for the tests: phases 7c-7e must give exactly this, only faster.
+    //   for both views: acc = b1 + the W1 rows of the active features (as int32 sums, then they fit in int16)
+    //   out = b2 + sum clamp(accUs[j], 0, QA) * W2[j] + sum clamp(accThem[j], 0, QA) * W2[H + j]   (int32)
+    //   centipawns for the side to move = out * EVAL_SCALE / (QA * QB)  (compute in int64: out * 400 can be big)
+    //   clamp to +-20000, then White's view as in NnueEvaluate
+    inline int QuantizedEvaluate(const QNet& q, const GameState& st) {
+        const int us = st.whiteToMove ? WHITE : BLACK;
+        const int them = 1 - us;
+        int32_t out = q.b2;
+        for (int half = 0; half < 2; ++half) {                 // half 0: "us" (W2[0..H-1]), half 1: "them" (W2[H..2H-1])
+            int features[MAX_ACTIVE];
+            const int n = ActiveFeatures(st, half == 0 ? us : them, features);
+            int32_t acc[H];
+            for (int j = 0; j < H; ++j) acc[j] = q.b1[j];
+            for (int k = 0; k < n; ++k)
+                for (int j = 0; j < H; ++j) acc[j] += q.W1[features[k]][j];
+            for (int j = 0; j < H; ++j)
+                out += std::clamp<int32_t>(acc[j], 0, QA) * q.W2[half * H + j];
+        }
+        const int64_t sideToMove = (int64_t)out * (int64_t)EVAL_SCALE / (QA * QB);   // centipawns, side to move
+        const int cp = (int)std::clamp<int64_t>(sideToMove, -20000, 20000);
+        return st.whiteToMove ? cp : -cp;                                          // -> White's view
+    }
+
+    static_assert(H == 128, "GameState::nnueAcc in Board.h is sized for H = 128");
+
+    // Adds one W1 row (128 int16) to an accumulator.
+    inline void AddRow(int16_t* acc, const int16_t* row) { for (int j = 0; j < H; ++j) acc[j] += row[j]; }
+
+    // Rebuilds the cached accumulator of `st` for both views (WHITE, BLACK) from scratch,
+    // and remembers for which pieces it was built (nnueBoards).
+    inline void Refresh(const GameState& st) {
+        const QNet& q = *g_qnet;
+
+        // 1. Both views start from b1.
+        //    std::copy(first, last, destination): copies the elements from `first` up to (not including) `last`
+        //    into `destination`. q.b1 = the first of the 128 b1 values, q.b1 + H = just past the last one,
+        //    so this copies all 128 b1 values into the accumulator of that view.
+        std::copy(q.b1, q.b1 + H, st.nnueAcc[WHITE]);   // White's view = b1
+        std::copy(q.b1, q.b1 + H, st.nnueAcc[BLACK]);   // Black's view = b1
+
+        // 2. Every piece on the board adds its W1 row to BOTH views (each view has its own feature number).
+        for (int p = 0; p < 12; ++p) {                      // the 12 piece bitboards (ZobristPiece order)
+            uint64_t bb = st.bitboards.*ZOBRIST_BITBOARD[p];   // all squares with piece p
+            while (bb) {
+                const int sq = std::countr_zero(bb);           // lowest square with that piece
+                bb &= bb - 1;                                   // remove it from bb
+                AddRow(st.nnueAcc[WHITE], q.W1[FeatureIndex(WHITE, p / 6, p % 6, sq)]);
+                AddRow(st.nnueAcc[BLACK], q.W1[FeatureIndex(BLACK, p / 6, p % 6, sq)]);
+            }
+        }
+
+        // 3. Remember for which pieces this accumulator is, and that it is valid.
+        st.nnueBoards = st.bitboards;
+        st.nnueValid = true;
+    }
+
+    // Subtracts one W1 row from an accumulator (the opposite of AddRow).
+    inline void SubRow(int16_t* acc, const int16_t* row) { for (int j = 0; j < H; ++j) acc[j] -= row[j]; }
+
+    // Brings the cached accumulator of `st` up to date with its pieces, as cheaply as possible.
+    // `st` is usually a copy of its parent, so it inherits the parent's accumulator together with the pieces that
+    // accumulator was made for (nnueBoards). Comparing nnueBoards with the real bitboards shows what changed:
+    //   was = nnueBoards.*ZOBRIST_BITBOARD[p], now = bitboards.*ZOBRIST_BITBOARD[p]
+    //   was & ~now = squares piece p LEFT    -> subtract its rows (both views)
+    //   now & ~was = squares piece p ARRIVED -> add its rows (both views)
+    // A normal move changes 2 squares, a capture 3, castling and en passant 4.
+    inline void Update(const GameState& st) {
+        // 1. A new position, never evaluated: nothing to start from.
+        if (!st.nnueValid) { Refresh(st); return; }
+
+        // 2. How many squares changed? XOR is 1 exactly where `was` and `now` differ (left or arrived).
+        int changes = 0;
+        for (int p = 0; p < 12; ++p)
+            changes += std::popcount((st.nnueBoards.*ZOBRIST_BITBOARD[p]) ^ (st.bitboards.*ZOBRIST_BITBOARD[p]));
+        if (changes == 0) return;                            // a null move, or evaluated twice: already right
+        if (changes > 6) { Refresh(st); return; }            // several moves piled up: rebuilding is cheaper
+
+        // 3. Only the pieces that changed: subtract where they left, add where they arrived, in both views.
+        const QNet& q = *g_qnet;
+        for (int p = 0; p < 12; ++p) {
+            const uint64_t was = st.nnueBoards.*ZOBRIST_BITBOARD[p];
+            const uint64_t now = st.bitboards.*ZOBRIST_BITBOARD[p];
+            for (uint64_t left = was & ~now; left; left &= left - 1) {        // squares piece p left
+                const int sq = std::countr_zero(left);
+                SubRow(st.nnueAcc[WHITE], q.W1[FeatureIndex(WHITE, p / 6, p % 6, sq)]);
+                SubRow(st.nnueAcc[BLACK], q.W1[FeatureIndex(BLACK, p / 6, p % 6, sq)]);
+            }
+            for (uint64_t arrived = now & ~was; arrived; arrived &= arrived - 1) {   // squares piece p arrived on
+                const int sq = std::countr_zero(arrived);
+                AddRow(st.nnueAcc[WHITE], q.W1[FeatureIndex(WHITE, p / 6, p % 6, sq)]);
+                AddRow(st.nnueAcc[BLACK], q.W1[FeatureIndex(BLACK, p / 6, p % 6, sq)]);
+            }
+        }
+
+        // 4. The accumulator now belongs to these pieces (nnueValid stays true).
+        st.nnueBoards = st.bitboards;
+    }
+
     // Is a net built into this program (NNUE_EMBED_FILE)?
     inline bool HasEmbeddedNet() {
 #ifdef NNUE_EMBED_FILE
@@ -65,6 +199,8 @@ namespace nnue {
         if (!LoadFromMemory(*net, g_cfEmbeddedNetData, size)) return false;
         g_net = std::move(net);
         g_netFile = "<embedded>";
+        g_qnet = std::make_unique<QNet>();           // the int16 version, for the fast evaluation (phase 7)
+        Quantize(*g_net, *g_qnet);
         return true;
 #else
         return false;
@@ -78,15 +214,39 @@ namespace nnue {
         if (path.empty() || !Load(*net, path)) return false;   // g_net stays as it was
         g_net = std::move(net);                      // the old network (if any) is freed here
         g_netFile = path;
+        g_qnet = std::make_unique<QNet>();           // the int16 version, for the fast evaluation (phase 7)
+        Quantize(*g_net, *g_qnet);
         return true;
     }
 
-    // The network's evaluation of `st` in centipawns, from WHITE's view (like EvaluateMaterial).
-    // Only call this when g_net is set.
-    inline int NnueEvaluate(const GameState& st) {
-        const float sideToMove = Forward(*g_net, st) * EVAL_SCALE;              // centipawns for the side to move
-        const int cp = std::clamp((int)std::lround(sideToMove), -20000, 20000);   // far from the mate scores (900000+)
-        return st.whiteToMove ? cp : -cp;                                         // -> White's view
-    }
+    //// The network's evaluation of `st` in centipawns, from WHITE's view (like EvaluateMaterial).
+    //// Only call this when g_net is set.
+    //inline int NnueEvaluate(const GameState& st) {
+    //    const float sideToMove = Forward(*g_net, st) * EVAL_SCALE;              // centipawns for the side to move
+    //    const int cp = std::clamp((int)std::lround(sideToMove), -20000, 20000);   // far from the mate scores (900000+)
+    //    return st.whiteToMove ? cp : -cp;                                         // -> White's view
+    //}
 
+    // The network's evaluation of `st` in centipawns, from WHITE's view (like EvaluateMaterial).
+    // Fast version (phase 7): the cached int16 accumulator, updated incrementally; only the output layer is computed.
+    // Only call this when a net is loaded.
+    inline int NnueEvaluate(const GameState& st) {
+        // 1. Update(st): the cache is now correct for this position (both views)
+        Update(st);
+        // 2. us = the view of the side to move, them = the other view:
+        const int16_t* us   = st.nnueAcc[st.whiteToMove ? WHITE : BLACK];
+        const int16_t* them = st.nnueAcc[st.whiteToMove ? BLACK : WHITE];
+        // 3. the output layer, exactly as in QuantizedEvaluate:
+        const QNet& q = *g_qnet;
+        int32_t out = q.b2;   
+        for (int j = 0; j < H; ++j) {
+            out += std::clamp<int32_t>(us[j], 0, QA) * q.W2[j];          // "us" half: W2[0 .. H-1]
+            out += std::clamp<int32_t>(them[j], 0, QA) * q.W2[H + j];    // "them" half: W2[H .. 2H-1]
+        }
+
+        const int64_t sideToMove = (int64_t)out * (int64_t)EVAL_SCALE / (QA * QB);
+        const int cp = (int)std::clamp<int64_t>(sideToMove, -20000, 20000);
+        // 4. White's view: as it is if White is to move, negated if Black is
+        return st.whiteToMove ? cp : -cp;
+    }
 } // namespace nnue

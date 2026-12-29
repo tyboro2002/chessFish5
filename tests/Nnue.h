@@ -855,26 +855,35 @@ inline bool TestNnueLoadEvalFile(const std::string &netFile) {
 
 // NnueEvaluate: centipawns from WHITE's view. For every position: equal to Forward * 400 for the side to move, with
 // the sign turned for Black, and a position and its colour-flipped twin get exactly opposite scores.
+// NnueEvaluate (phase 7: the cached int16 accumulator + integer output layer): centipawns from WHITE's view.
+// It must be EXACTLY QuantizedEvaluate (the same int16 network, computed from scratch), close to the float network
+// (Forward x 400 for the side to move, sign turned for Black), and exactly symmetric: a position and its
+// colour-flipped twin get opposite scores.
 inline bool TestNnueEvaluate() {
     bool ok = true;
-    long positions = 0, wrongValue = 0, notSymmetric = 0;
+    long positions = 0, notExact = 0, notSymmetric = 0;
+    double sumDiff = 0, maxDiff = 0;
     ForEachRandomPosition(300, 200, [&](const GameState &s) {
         ++positions;
-        const int e = nnue::NnueEvaluate(s);
+        const int e = nnue::NnueEvaluate(s);                  // s's cache is carried along the game (incremental)
+        const int exact = nnue::QuantizedEvaluate(*nnue::g_qnet, s);
+        if (e != exact && ++notExact <= 3)
+            std::cout << "  NnueEvaluate " << e << ", QuantizedEvaluate " << exact << " in " << ToFen(s) << "\n";
         const long sideToMove = std::lround(nnue::Forward(*nnue::g_net, s) * nnue::EVAL_SCALE);
-        const long expected = std::clamp(sideToMove, -20000L, 20000L) * (s.whiteToMove ? 1 : -1);
-        if (e != expected && ++wrongValue <= 3)
-            std::cout << "  NnueEvaluate " << e << ", expected " << expected << " in " << ToFen(s) << "\n";
+        const double d = std::abs(e - std::clamp(sideToMove, -20000L, 20000L) * (s.whiteToMove ? 1 : -1));
+        sumDiff += d; maxDiff = std::max(maxDiff, d);
         const int f = nnue::NnueEvaluate(ColourFlipped(s));
-        if (std::abs(e + f) > 1 && ++notSymmetric <= 3)   // 1 cp: float rounding in a different order
+        if (e + f != 0 && ++notSymmetric <= 3)
             std::cout << "  NnueEvaluate " << e << " but " << f << " for the colour-flipped twin of " << ToFen(s) << "\n";
     });
-    if (wrongValue || notSymmetric) {
-        std::cout << "  " << wrongValue << " wrong values, " << notSymmetric << " not symmetric, of " << positions << "\n";
+    const double average = sumDiff / positions;
+    if (notExact || notSymmetric || average > 5 || maxDiff > 40) {
+        std::cout << "  " << notExact << " not equal to QuantizedEvaluate, " << notSymmetric << " not symmetric, of " << positions
+                  << "; vs float " << average << " cp on average, " << maxDiff << " cp at most\n";
         ok = false;
     }
-    std::cout << "  NnueEvaluate: " << positions << " random positions, value = Forward x 400 from White's view, flipped = negated"
-              << (ok ? "" : " FAILED") << "\n";
+    std::cout << "  NnueEvaluate: " << positions << " random positions: = QuantizedEvaluate exactly, vs float " << average
+              << " cp on average (" << maxDiff << " at most), flipped = negated" << (ok ? "" : " FAILED") << "\n";
     return ok;
 }
 
@@ -943,21 +952,168 @@ inline bool TestNnueLoadFromMemory(const std::string &netFile) {
     return ok;
 }
 
+// Phase 7a: the int16 network. ToInt16 rounds and clamps; Quantize scales W1/b1 by QA, W2 by QB and b2 by QA*QB;
+// QuantizedEvaluate (computed from scratch) is close to the float evaluation, and exactly symmetric:
+// whole numbers have no rounding that depends on the order of the additions.
+inline bool TestNnueQuantized() {
+    bool ok = true;
+    struct Case { float in; int16_t out; };
+    const Case cases[] = { { 0.4f, 0 }, { 0.6f, 1 }, { -0.6f, -1 }, { 111.49f, 111 }, { 111.5f, 112 },
+                           { 1e9f, 32767 }, { -1e9f, -32767 } };
+    for (const Case &c : cases)
+        if (nnue::ToInt16(c.in) != c.out) { std::cout << "  ToInt16(" << c.in << ") = " << nnue::ToInt16(c.in) << ", expected " << c.out << "\n"; ok = false; }
+
+    if (!nnue::g_qnet) { std::cout << "  loading a net did not make the int16 version (g_qnet)\n"; return false; }
+    const nnue::Network &f = *nnue::g_net;
+    const nnue::QNet &q = *nnue::g_qnet;
+    bool scaled = q.b2 == (int32_t)std::lround(f.b2 * nnue::QA * nnue::QB);
+    for (int i = 0; i < nnue::NUM_FEATURES && scaled; i += 97)
+        for (int j = 0; j < nnue::H; j += 13) scaled = scaled && q.W1[i][j] == nnue::ToInt16(f.W1[i][j] * nnue::QA);
+    for (int j = 0; j < nnue::H; ++j) scaled = scaled && q.b1[j] == nnue::ToInt16(f.b1[j] * nnue::QA);
+    for (int j = 0; j < 2 * nnue::H; ++j) scaled = scaled && q.W2[j] == nnue::ToInt16(f.W2[j] * nnue::QB);
+    if (!scaled) { std::cout << "  Quantize: a weight is not scaled as expected (W1, b1 x QA; W2 x QB; b2 x QA x QB)\n"; ok = false; }
+
+    long positions = 0, notSymmetric = 0;
+    double sumDiff = 0, maxDiff = 0;
+    ForEachRandomPosition(300, 200, [&](const GameState &s) {
+        ++positions;
+        const int qe = nnue::QuantizedEvaluate(q, s);
+        const long sideToMove = std::lround(nnue::Forward(f, s) * nnue::EVAL_SCALE);   // the float network
+        const double d = std::abs(qe - std::clamp(sideToMove, -20000L, 20000L) * (s.whiteToMove ? 1 : -1));
+        sumDiff += d; maxDiff = std::max(maxDiff, d);
+        if (nnue::QuantizedEvaluate(q, ColourFlipped(s)) != -qe && ++notSymmetric <= 3)
+            std::cout << "  QuantizedEvaluate is not symmetric in " << ToFen(s) << "\n";
+    });
+    const double average = sumDiff / positions;
+    if (notSymmetric) { std::cout << "  " << notSymmetric << " of " << positions << " positions not symmetric\n"; ok = false; }
+    if (average > 5 || maxDiff > 40) {
+        std::cout << "  int16 vs float too far apart: " << average << " cp on average, " << maxDiff << " cp at most\n"; ok = false;
+    }
+    std::cout << "  int16 network: ToInt16 and Quantize correct; vs float " << average << " cp on average, " << maxDiff
+              << " cp at most, " << positions << " positions; exactly symmetric" << (ok ? "" : " FAILED") << "\n";
+    return ok;
+}
+
+// Phase 7c: Refresh fills the cached accumulator of a position for both views (WHITE, BLACK) with b1 + the int16 rows
+// of its pieces, and records for which pieces it is (nnueBoards) and that it is valid.
+inline bool TestNnueRefresh() {
+    bool ok = true;
+    const nnue::QNet &q = *nnue::g_qnet;
+    long positions = 0, bad = 0;
+    GameState fresh = StartPosition();
+    if (fresh.nnueValid) { std::cout << "  a new GameState starts with a valid NNUE cache\n"; ok = false; }
+    ForEachRandomPosition(200, 200, [&](const GameState &s) {
+        ++positions;
+        GameState st = s;
+        st.nnueValid = false;
+        nnue::Refresh(st);
+        bool same = st.nnueValid;
+        for (int p = 0; p < 12 && same; ++p)
+            same = (st.nnueBoards.*ZOBRIST_BITBOARD[p]) == (st.bitboards.*ZOBRIST_BITBOARD[p]);
+        for (int view : { nnue::WHITE, nnue::BLACK }) {      // the straightforward way: b1 + the row of every active feature
+            int features[nnue::MAX_ACTIVE];
+            const int n = nnue::ActiveFeatures(st, view, features);
+            for (int j = 0; j < nnue::H && same; ++j) {
+                int32_t expected = q.b1[j];
+                for (int k = 0; k < n; ++k) expected += q.W1[features[k]][j];
+                same = st.nnueAcc[view][j] == expected;
+            }
+        }
+        if (!same && ++bad <= 3) std::cout << "  Refresh gave a wrong cache for " << ToFen(s) << "\n";
+    });
+    if (bad) { std::cout << "  " << bad << " of " << positions << " positions wrong\n"; ok = false; }
+    std::cout << "  Refresh: " << positions - bad << " of " << positions << " positions: both views = b1 + rows, pieces recorded, valid"
+              << (ok ? "" : " FAILED") << "\n";
+    return ok;
+}
+
+// Phase 7d: Update. A position copied from its parent inherits the parent's cache; Update must bring it to EXACTLY
+// what Refresh computes from scratch. Random games, where the position before a move is sometimes not evaluated (so
+// one to several moves pile up: the incremental path and the "too many changes -> Refresh" path both get used),
+// plus special moves: castling, en passant, promotion with capture, and a null move (nothing changes).
+inline bool TestNnueUpdate() {
+    bool ok = true;
+    long checks = 0, bad = 0;
+    std::mt19937 rng(21);
+    auto compare = [&](const GameState &st, const char *what) {
+        ++checks;
+        nnue::Update(st);
+        GameState fresh = st;
+        fresh.nnueValid = false;
+        nnue::Refresh(fresh);
+        bool same = st.nnueValid;
+        for (int p = 0; p < 12 && same; ++p) same = (st.nnueBoards.*ZOBRIST_BITBOARD[p]) == (st.bitboards.*ZOBRIST_BITBOARD[p]);
+        for (int v = 0; v < 2 && same; ++v)
+            for (int j = 0; j < nnue::H && same; ++j) same = st.nnueAcc[v][j] == fresh.nnueAcc[v][j];
+        if (!same && ++bad <= 3) std::cout << "  Update != Refresh after " << what << ": " << ToFen(st) << "\n";
+    };
+
+    // Random games from the test start positions. Before each move the position is evaluated with probability 1/2,
+    // so a child inherits a cache that is 1, 2, 3 ... moves old.
+    const auto fens = TestStartFens();
+    std::vector<std::pair<int, int>> moves;
+    for (int g = 0; g < 300; ++g) {
+        GameState s = FromFen(fens[g % fens.size()]);
+        for (int ply = 0; ply < 160; ++ply) {
+            GenerateAllMoves(s, moves);
+            if (moves.empty() || s.halfmoveClock >= 100) break;
+            if (rng() % 2) compare(s, "a random game move");
+            const auto mv = moves[rng() % moves.size()];
+            GameState child = s;                         // the child inherits s's cache, as in the search
+            MovePiece(child, mv.first, mv.second);
+            s = child;
+        }
+        compare(s, "the end of a random game");
+    }
+
+    // Special moves, each from an evaluated parent.
+    struct Special { const char *fen, *move, *what; };
+    const Special specials[] = {
+        { "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1", "e1g1", "white castles short" },
+        { "r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 1", "e8c8", "black castles long" },
+        { "4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1", "e5d6", "en passant" },
+        { "1n2k3/P7/8/8/8/8/8/4K3 w - - 0 1", "a7b8", "promotion with capture" },
+    };
+    for (const Special &sp : specials) {
+        GameState parent = FromFen(sp.fen);
+        nnue::Update(parent);
+        GameState child = parent;
+        MovePiece(child, SquareFromName(sp.move), SquareFromName(sp.move, 2));
+        compare(child, sp.what);
+    }
+    GameState parent = StartPosition();
+    nnue::Update(parent);
+    GameState nullMove = parent;                         // same pieces, other side to move: 0 changes
+    nullMove.whiteToMove = !nullMove.whiteToMove;
+    compare(nullMove, "a null move");
+
+    if (bad) { std::cout << "  " << bad << " of " << checks << " checks wrong\n"; ok = false; }
+    std::cout << "  Update: " << checks - bad << " of " << checks << " positions identical to Refresh (random games with"
+                 " 1+ moves since the last evaluation, castling, en passant, promotion, null move)" << (ok ? "" : " FAILED") << "\n";
+    return ok;
+}
+
 inline bool RunNnueEngineTests() {
     namespace fs = std::filesystem;
     const std::string netFile = (fs::temp_directory_path() / "chessfish_nnue_engine_test.nnue").string();
     auto net = std::make_unique<nnue::Network>();
     nnue::InitRandom(*net, 11);
+    for (int j = 0; j < nnue::H; ++j) net->b1[j] = 0.002f * (j % 50) - 0.05f;   // InitRandom sets biases to 0: give them
+    net->b2 = 0.037f;                                                          // values, so scaling mistakes show up
     if (!nnue::Save(*net, netFile)) { std::cout << "  could not write the test net " << netFile << "\n"; return false; }
 
     bool ok = true;
     ok &= TestNnueLoadFromMemory(netFile);
     ok &= TestNnueLoadEvalFile(netFile);
-    if (nnue::g_net) {                     // the next two need a loaded net
+    if (nnue::g_net) {                     // the next ones need a loaded net
         ok &= TestNnueEvaluate();
+        ok &= TestNnueQuantized();
+        ok &= TestNnueRefresh();
+        ok &= TestNnueUpdate();
         ok &= TestNnueSearchWithNet(netFile);
     }
     nnue::g_net.reset();                   // back to PeSTO for whatever runs next
+    nnue::g_qnet.reset();
     ClearTranspositionTable();
     std::error_code ec;
     fs::remove(netFile, ec);

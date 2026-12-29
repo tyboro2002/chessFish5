@@ -74,4 +74,10 @@ struct GameState {
 
     // 3-fold repetition tracking (see PositionHistory above)
     PositionHistory positionHistory;
+
+    // NNUE accumulator cache (phase 7): the first layer for both views (White's, Black's) as int16,
+    // valid for the pieces in nnueBoards. A child position is a copy of its parent, so it inherits this.
+    mutable int16_t nnueAcc[2][128];
+    mutable Bitboards nnueBoards;
+    mutable bool nnueValid = false;
 };
