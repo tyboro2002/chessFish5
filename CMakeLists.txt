@@ -164,3 +164,20 @@ target_compile_options(ChessFishDatagen PRIVATE
     $<$<CONFIG:RelWithDebInfo>:-march=native>
 )
 target_compile_definitions(ChessFishDatagen PRIVATE DATAGEN_DATA_DIR="${CMAKE_SOURCE_DIR}/nnue/data")
+
+# NNUE trainer (phase 4): trains the network on the data from ChessFishDatagen.
+# Run: ChessFishTrainer [options] [files or folders]  (see nnue/trainer/main_trainer.cpp).
+# Default data: all .txt files in nnue/data/. The nets go to nnue/nets/<name>-e<epoch>.nnue, the log of each
+# run to nnue/trainer/results/<name>.csv (charts: open nnue/trainer/viewer.html and add that folder).
+add_executable(ChessFishTrainer nnue/trainer/main_trainer.cpp)
+target_compile_options(ChessFishTrainer PRIVATE
+    $<$<CONFIG:Release>:-O3>
+    $<$<CONFIG:RelWithDebInfo>:-O3>
+    $<$<CONFIG:Release>:-march=native>
+    $<$<CONFIG:RelWithDebInfo>:-march=native>
+)
+target_link_libraries(ChessFishTrainer Threads::Threads)
+target_compile_definitions(ChessFishTrainer PRIVATE
+    TRAINER_DATA_DIR="${CMAKE_SOURCE_DIR}/nnue/data"
+    TRAINER_NETS_DIR="${CMAKE_SOURCE_DIR}/nnue/nets"
+    TRAINER_RESULTS_DIR="${CMAKE_SOURCE_DIR}/nnue/trainer/results")

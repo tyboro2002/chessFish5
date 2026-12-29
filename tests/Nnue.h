@@ -10,6 +10,8 @@
 #include "../nnue/Network.h"
 #include "../nnue/datagen/Data.h"
 #include "../nnue/datagen/SelfPlay.h"
+#include "../nnue/trainer/Adam.h"
+#include "../nnue/trainer/Dataset.h"
 #include <set>
 
 // FeatureIndex: one piece on one square, seen from White's and from Black's side.
@@ -523,5 +525,308 @@ inline bool RunNnueDataTests() {
     ok &= TestNnueDataRoundTrip();
     ok &= TestNnueKeepPosition();
     ok &= TestNnueSelfPlayGame();
+    return ok;
+}
+
+// ---- NNUE trainer (phase 4a/4b): target, loss and backpropagation ----
+
+// Sigmoid, Prediction, Loss, ClippedReLUSlope and Target with hand-calculated values.
+inline bool TestNnueLoss() {
+    bool ok = true;
+    int passed = 0, total = 0;
+    auto expect = [&](const char *what, float got, float expected) {
+        ++total;
+        if (std::fabs(got - expected) < 1e-4f) { ++passed; return; }
+        std::cout << "  " << what << ": expected " << expected << ", got " << got << "\n";
+        ok = false;
+    };
+    expect("Sigmoid(0)", nnue::Sigmoid(0.0f), 0.5f);
+    expect("Sigmoid(1)", nnue::Sigmoid(1.0f), 0.731059f);
+    expect("Sigmoid(-1)", nnue::Sigmoid(-1.0f), 0.268941f);
+    expect("Prediction(0)", nnue::Prediction(0.0f), 0.5f);
+    expect("Prediction(1) (= +400 cp)", nnue::Prediction(1.0f), 0.731059f);
+    expect("Loss(0.6, 0.5)", nnue::Loss(0.6f, 0.5f), 0.01f);
+    expect("Loss(0.5, 0.8)", nnue::Loss(0.5f, 0.8f), 0.09f);
+    expect("ClippedReLUSlope(0.4)", nnue::ClippedReLUSlope(0.4f), 1.0f);
+    expect("ClippedReLUSlope(-0.3)", nnue::ClippedReLUSlope(-0.3f), 0.0f);
+    expect("ClippedReLUSlope(1.7)", nnue::ClippedReLUSlope(1.7f), 0.0f);
+
+    // Target: score +400 (White's view) and White won. White to move: 0.75 * 0.731 + 0.25 * 1 = 0.798.
+    // The same line with Black to move is seen from Black: score -400, Black lost: 0.75 * 0.269 + 0 = 0.202.
+    nnue::TrainingPos w;
+    w.st = FromFen("4k3/8/8/8/8/8/8/4K3 w - - 0 1"); w.score = 400; w.result = 1.0f;
+    nnue::TrainingPos b = w;
+    b.st.whiteToMove = false;
+    expect("Target, White to move", nnue::Target(w), 0.798294f);
+    expect("Target, Black to move", nnue::Target(b), 0.201706f);
+    expect("Target, lambda 0 (score only)", nnue::Target(w, 0.0f), 0.731059f);
+    expect("Target, lambda 1 (result only)", nnue::Target(w, 1.0f), 1.0f);
+    expect("Target, lambda 1, Black to move", nnue::Target(b, 1.0f), 0.0f);
+    nnue::TrainingPos d = w; d.score = 0; d.result = 0.5f;
+    expect("Target, score 0 and a draw", nnue::Target(d), 0.5f);
+
+    std::cout << "  loss and target: " << passed << " of " << total << " values correct\n";
+    return ok;
+}
+
+// Gradient check: for many weights in every part of the network, the gradient from Backward must match the
+// measured slope (loss(w + e) - loss(w - e)) / 2e. Also: Backward returns the same loss as Forward -> Loss,
+// and gradients ADD up (two calls give exactly twice as much).
+inline bool TestNnueGradientCheck() {
+    bool ok = true;
+    using nnue::H;
+    auto net = std::make_unique<nnue::Network>();
+    auto grads = std::make_unique<nnue::Gradients>();
+    nnue::InitRandom(*net, 3);
+    for (int j = 0; j < H; ++j) net->b1[j] = 0.3f;   // more neurons inside 0..1, where the gradients are not 0
+    std::mt19937 rng(5);
+    long checked = 0, bad = 0, skipped = 0;
+
+    const char *fens[] = {
+        "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 4 4",   // Black to move
+        "8/5k2/3p4/1p1Pp2p/pP2Pp1P/P4P1K/8/8 w - - 0 1",                       // few pieces
+    };
+    for (const char *fen : fens) {
+        nnue::TrainingPos p;
+        p.st = FromFen(fen); p.score = 150; p.result = 1.0f;
+        auto lossOf = [&]() { return nnue::Loss(nnue::Prediction(nnue::Forward(*net, p.st)), nnue::Target(p)); };
+
+        nnue::Clear(*grads);
+        const float loss = nnue::Backward(*net, p, nnue::DEFAULT_LAMBDA, *grads);
+        if (std::fabs(loss - lossOf()) > 1e-6f) {
+            std::cout << "  Backward returned loss " << loss << ", Forward gives " << lossOf() << "\n";
+            ok = false;
+        }
+
+        // Near acc = 0 or 1 the clamp has a corner: nudging a weight can cross it and the measured slope
+        // means nothing there. Skip weights whose neuron is that close to a corner (in either view).
+        float accW[H], accB[H];
+        nnue::Accumulate(*net, p.st, nnue::WHITE, accW);
+        nnue::Accumulate(*net, p.st, nnue::BLACK, accB);
+        auto nearCorner = [&](int j) {
+            for (float a : { accW[j], accB[j] })
+                if (std::fabs(a) < 5e-3f || std::fabs(a - 1.0f) < 5e-3f) return true;
+            return false;
+        };
+
+        auto check = [&](float &w, float analytic, const char *what) {
+            const float e = 1e-3f, old = w;
+            w = old + e; const float plus = lossOf();
+            w = old - e; const float minus = lossOf();
+            w = old;
+            const float measured = (plus - minus) / (2 * e);
+            ++checked;
+            // float rounding makes the measured slope about 1% noisy: allow 2% plus a tiny absolute margin
+            const float tol = 2e-2f * std::max(std::fabs(measured), std::fabs(analytic)) + 2e-5f;
+            if (std::fabs(measured - analytic) > tol && ++bad <= 5)
+                std::cout << "  gradient " << what << ": Backward " << analytic << ", measured " << measured
+                          << " (" << fen << ")\n";
+        };
+
+        check(net->b2, grads->b2, "b2");
+        for (int k = 0; k < 60; ++k) { const int j = (int)(rng() % (2 * H)); check(net->W2[j], grads->W2[j], "W2"); }
+        for (int k = 0; k < 60; ++k) {
+            const int j = (int)(rng() % H);
+            if (nearCorner(j)) { ++skipped; continue; }
+            check(net->b1[j], grads->b1[j], "b1");
+        }
+        for (int view : { nnue::WHITE, nnue::BLACK }) {   // W1 rows of pieces that are on the board, in both views
+            int features[nnue::MAX_ACTIVE];
+            const int n = nnue::ActiveFeatures(p.st, view, features);
+            for (int k = 0; k < 90; ++k) {
+                const int f = features[rng() % n], j = (int)(rng() % H);
+                if (nearCorner(j)) { ++skipped; continue; }
+                check(net->W1[f][j], grads->W1[f][j], view == nnue::WHITE ? "W1 (White's view)" : "W1 (Black's view)");
+            }
+        }
+        for (int k = 0; k < 20; ++k) {                    // any W1 row: inactive rows must get exactly 0
+            const int f = (int)(rng() % nnue::NUM_FEATURES), j = (int)(rng() % H);
+            if (nearCorner(j)) { ++skipped; continue; }
+            check(net->W1[f][j], grads->W1[f][j], "W1 (any row)");
+        }
+    }
+    if (bad) { std::cout << "  " << bad << " of " << checked << " gradients wrong\n"; ok = false; }
+
+    // Gradients add up: the same position twice gives exactly twice the gradients of once.
+    nnue::TrainingPos p;
+    p.st = StartPosition(); p.score = -60; p.result = 0.5f;
+    auto twice = std::make_unique<nnue::Gradients>();
+    nnue::Clear(*grads); nnue::Clear(*twice);
+    nnue::Backward(*net, p, nnue::DEFAULT_LAMBDA, *grads);
+    nnue::Backward(*net, p, nnue::DEFAULT_LAMBDA, *twice);
+    nnue::Backward(*net, p, nnue::DEFAULT_LAMBDA, *twice);
+    bool adds = twice->b2 == 2 * grads->b2;
+    for (int j = 0; j < 2 * H && adds; ++j) adds = twice->W2[j] == 2 * grads->W2[j];
+    for (int j = 0; j < H && adds; ++j) adds = twice->b1[j] == 2 * grads->b1[j];
+    if (!adds) { std::cout << "  Backward does not add into the gradients (+=)\n"; ok = false; }
+
+    std::cout << "  gradient check: " << checked - bad << " of " << checked << " gradients correct ("
+              << skipped << " skipped near a clamp corner)" << (adds ? ", gradients add up" : "") << "\n";
+    return ok;
+}
+
+// Overfit 10 positions: train a random network (Backward + AdamStep) on only 10 very different positions with
+// random scores and results. A working trainer learns them by heart, so the average loss must drop to almost 0.
+// This checks that target, gradients and Adam work TOGETHER: if any of them is wrong, the loss stays high.
+inline bool TestNnueOverfit() {
+    bool ok = true;
+    auto net = std::make_unique<nnue::Network>();
+    auto grads = std::make_unique<nnue::Gradients>();
+    auto adam = std::make_unique<nnue::Adam>();
+    nnue::InitRandom(*net, 1);
+    nnue::Clear(*adam);
+
+    const char *fens[] = {
+        "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1",
+        "r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 4 4",
+        "8/5k2/3p4/1p1Pp2p/pP2Pp1P/P4P1K/8/8 w - - 0 1",
+        "4k3/8/8/8/8/8/8/R3K3 w - - 0 1",
+        "4k3/8/8/8/8/8/8/4K3 w - - 0 1",
+        "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1",
+        "6k1/5ppp/8/8/8/8/5PPP/3R2K1 b - - 0 1",
+        "rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3",
+        "8/8/4k3/8/8/4K3/4P3/8 w - - 0 1",
+    };
+    std::vector<nnue::TrainingPos> positions;
+    std::mt19937 rng(7);
+    for (const char *fen : fens) {
+        nnue::TrainingPos p;
+        p.st = FromFen(fen);
+        p.score = (int)(rng() % 1201) - 600;            // -600 .. +600, White's view
+        p.result = (float)(rng() % 3) * 0.5f;           // 0, 0.5 or 1
+        positions.push_back(p);
+    }
+
+    auto averageLoss = [&]() {                          // without changing anything
+        float sum = 0.0f;
+        for (const nnue::TrainingPos &p : positions)
+            sum += nnue::Loss(nnue::Prediction(nnue::Forward(*net, p.st)), nnue::Target(p));
+        return sum / positions.size();
+    };
+    const float before = averageLoss();
+    for (int step = 0; step < 1000; ++step) {
+        nnue::Clear(*grads);
+        for (const nnue::TrainingPos &p : positions) nnue::Backward(*net, p, nnue::DEFAULT_LAMBDA, *grads);
+        nnue::AdamStep(*net, *grads, (int)positions.size(), *adam, 0.01f);
+    }
+    const float after = averageLoss();
+
+    // Random start: about 0.05. Learned by heart: well under 0.001 (about 0.000000 in practice).
+    if (!(after < 0.001f && after < before / 50)) {
+        std::cout << "  overfit: loss " << before << " -> " << after << " after 1000 steps (expected < 0.001)\n";
+        ok = false;
+    }
+    std::cout << "  overfit 10 positions: loss " << before << " -> " << after << " after 1000 Adam steps\n";
+    return ok;
+}
+
+// Pack / Unpack: a TrainingPos packed into 32 bytes and unpacked again must give the same pieces (the network's
+// features from both views), side to move, score and result. Castling, en passant, the move counters and the
+// history are not kept (the network doesn't use them), so those are not compared.
+inline bool TestNnuePackUnpack() {
+    bool ok = true;
+    std::mt19937 rng(3);
+    const float results[3] = { 0.0f, 0.5f, 1.0f };
+    long positions = 0, bad = 0;
+    auto check = [&](const nnue::TrainingPos &p, const char *what) {
+        ++positions;
+        const nnue::TrainingPos q = nnue::Unpack(nnue::Pack(p));
+        bool same = q.st.whiteToMove == p.st.whiteToMove && q.score == p.score && q.result == p.result;
+        for (int view : { nnue::WHITE, nnue::BLACK }) {
+            int a[nnue::MAX_ACTIVE], b[nnue::MAX_ACTIVE];
+            const int na = nnue::ActiveFeatures(p.st, view, a), nb = nnue::ActiveFeatures(q.st, view, b);
+            if (na != nb) same = false;
+            for (int i = 0; same && i < na; ++i) if (a[i] != b[i]) same = false;
+        }
+        if (!same && ++bad <= 5) std::cout << "  pack/unpack changed " << what << ": " << nnue::ToLine(p) << "\n";
+    };
+    // Edge cases: a full board (32 pieces), only two kings, extreme scores, every result.
+    nnue::TrainingPos e;
+    e.st = StartPosition(); e.score = 32767; e.result = 1.0f;   check(e, "the start position");
+    e.st = FromFen("4k3/8/8/8/8/8/8/4K3 b - - 0 1"); e.score = -32767; e.result = 0.0f;   check(e, "two kings");
+    e.st = FromFen("7k/8/8/8/8/8/8/K7 w - - 0 1"); e.score = 0; e.result = 0.5f;   check(e, "kings in the corners");
+    // Many random positions with random scores and results.
+    ForEachRandomPosition(300, 200, [&](const GameState &s) {
+        nnue::TrainingPos p;
+        p.st = s;
+        p.score = (int)(rng() % 6001) - 3000;
+        p.result = results[rng() % 3];
+        check(p, "a random position");
+    });
+    if (bad) { std::cout << "  " << bad << " of " << positions << " positions changed\n"; ok = false; }
+    std::cout << "  pack/unpack: " << positions - bad << " of " << positions << " positions identical (32 bytes each)\n";
+    return ok;
+}
+
+// LoadDataset on a small temp file: the right counts, a bad line skipped and counted, the validation share split
+// off, nothing lost or duplicated (the same positions come back, shuffled), and a missing file refused.
+inline bool TestNnueLoadDataset() {
+    bool ok = true;
+    namespace fs = std::filesystem;
+    const std::string file = (fs::temp_directory_path() / "chessfish_nnue_dataset_test.txt").string();
+
+    // 200 positions from random games (score = its number, so every line is different), plus one broken line.
+    std::vector<std::string> lines;
+    ForEachRandomPosition(5, 60, [&](const GameState &s) {
+        if (lines.size() >= 200) return;
+        nnue::TrainingPos p;
+        p.st = s; p.score = (int)lines.size(); p.result = 0.5f;
+        lines.push_back(nnue::ToLine(p));
+    });
+    {
+        std::ofstream out(file, std::ios::binary);
+        for (std::size_t i = 0; i < lines.size(); ++i) {
+            out << lines[i] << "\n";
+            if (i == 50) out << "this is not a training line\n";
+        }
+    }
+
+    nnue::Dataset data;
+    long long badLines = 0;
+    if (!nnue::LoadDataset({ file }, 0.1, 7, data, badLines)) {
+        std::cout << "  LoadDataset could not read " << file << "\n";
+        ok = false;
+    } else {
+        const std::size_t total = data.train.size() + data.validation.size();
+        const std::size_t expectedValidation = lines.size() / 10;   // 10% of 200 = 20
+        if (total != lines.size()) { std::cout << "  LoadDataset kept " << total << " of " << lines.size() << " positions\n"; ok = false; }
+        if (badLines != 1) { std::cout << "  LoadDataset counted " << badLines << " bad lines (expected 1)\n"; ok = false; }
+        if (data.validation.size() != expectedValidation) {
+            std::cout << "  validation set has " << data.validation.size() << " positions (expected " << expectedValidation << ")\n"; ok = false;
+        }
+        // Every score 0..199 must appear exactly once over both sets: nothing lost, nothing doubled.
+        std::vector<int> seen(lines.size(), 0);
+        bool inOrder = true;
+        int previous = -1;
+        for (const auto *set : { &data.train, &data.validation })
+            for (const nnue::PackedPos &k : *set) {
+                if (k.score >= 0 && k.score < (int)seen.size()) ++seen[k.score];
+                if (k.score < previous) inOrder = false;
+                previous = k.score;
+            }
+        for (std::size_t i = 0; i < seen.size(); ++i)
+            if (seen[i] != 1) { std::cout << "  position " << i << " appears " << seen[i] << " times\n"; ok = false; break; }
+        if (inOrder) { std::cout << "  LoadDataset did not shuffle\n"; ok = false; }
+    }
+    nnue::Dataset none;
+    long long noBad = 0;
+    if (nnue::LoadDataset({ file + ".missing" }, 0.01, 1, none, noBad)) { std::cout << "  LoadDataset accepted a missing file\n"; ok = false; }
+
+    std::error_code ec;
+    fs::remove(file, ec);
+    std::cout << "  LoadDataset: " << (ok ? "200 positions + 1 bad line, 10% validation, shuffled, nothing lost, missing file refused"
+                                         : std::string("FAILED")) << "\n";
+    return ok;
+}
+
+inline bool RunNnueTrainerTests() {
+    bool ok = true;
+    ok &= TestNnueLoss();
+    ok &= TestNnueGradientCheck();
+    ok &= TestNnueOverfit();
+    ok &= TestNnuePackUnpack();
+    ok &= TestNnueLoadDataset();
     return ok;
 }

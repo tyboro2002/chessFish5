@@ -81,6 +81,11 @@ namespace nnue {
         return std::clamp(x, 0.0f, 1.0f);
     }
 
+    // The slope of ClippedReLU: 1 where it passes changes on (0 < x < 1), 0 where it is flat.
+    inline float ClippedReLUSlope(float x) {
+        return (x > 0.0f && x < 1.0f) ? 1.0f : 0.0f;
+    }
+
     // Network output for `st`, from the side to move's view (not yet multiplied by EVAL_SCALE).
     inline float Forward(const Network& net, const GameState& st) {
         // Accumulate both, activate, out = b2 + sum W2[j]*a_us[j] + sum W2[H+j]*a_them[j]

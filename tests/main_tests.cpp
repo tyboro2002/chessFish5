@@ -29,6 +29,7 @@ int main() {
         { "NNUE features", RunNnueFeatureTests },
         { "NNUE forward", RunNnueForwardTests },
         { "NNUE data", RunNnueDataTests },
+        { "NNUE trainer", RunNnueTrainerTests },
     };
     int failed = 0;
     std::vector<std::string> failedNames;

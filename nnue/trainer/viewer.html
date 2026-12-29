@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChessFish5 NNUE training</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#d5dbe0,#16191c);--panel:light-dark(#fff,#1f2327);--ink:light-dark(#0b0d0f,#eef1f3);--mute:light-dark(#4d5761,#9aa5ae);--line:light-dark(#b9c2c9,#30363c);--red:#e8251a;--good:light-dark(#1d7a3d,#4cc27a);--bad:light-dark(#c4180f,#ff5a4e);--hover:light-dark(#eef1f3,#262b30);--grid:light-dark(#e3e8ec,#2a2f34)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:"Inter Tight",Inter,sans-serif;font-weight:700;line-height:1.05;margin:0}
+h2{font-size:20px;margin-bottom:6px}
+.wrap{max-width:1240px;margin:0 auto;padding-inline:20px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px}
+.sec{padding-top:28px}
+button,.btn{font:inherit;font-size:16px;min-height:44px;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:8px;cursor:pointer;padding:0 14px}
+button:focus-visible,.btn:focus-within{outline:3px solid var(--red);outline-offset:2px}
+.note{font-size:13px;color:var(--mute);margin:4px 0 10px}
+[hidden]{display:none!important}
+header{background:#0b0d0f;color:#eef1f3;padding:26px 0;border-top:6px solid var(--red)}
+header h1{font-size:clamp(30px,5vw,48px)}
+.hrow{display:flex;flex-wrap:wrap;gap:16px;align-items:end;justify-content:space-between}
+#src{color:#b8c2ca;margin:10px 0 0;max-width:70ch}
+.load{display:flex;gap:10px;flex-wrap:wrap}
+.load .btn{display:inline-flex;align-items:center;background:var(--red);border-color:var(--red);color:#fff;font-weight:600;position:relative}
+.load .btn input{position:absolute;opacity:0;width:1px;height:1px}
+.load button{background:#16191c;color:#eef1f3;border-color:#30363c}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:1px;background:#30363c;margin-top:22px;border:1px solid #30363c}
+.fig{background:#16191c;padding:14px 16px}
+.fig b{display:block;font:700 30px/1.05 "Inter Tight",sans-serif;font-variant-numeric:tabular-nums}
+.fig span{color:#9aa5ae;font-size:13px}
+.fig.ok b{color:#4cc27a}
+.hint{color:#9aa5ae;font-size:13px;margin:14px 0 0}
+.hint code{color:#eef1f3}
+#drop{position:fixed;inset:0;background:rgba(232,37,26,.18);border:6px dashed var(--red);display:none;align-items:center;justify-content:center;font:700 28px "Inter Tight",sans-serif;z-index:9;pointer-events:none}
+#drop.on{display:flex}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.chip{border:1px solid var(--line);background:transparent;color:var(--mute);border-radius:999px;min-height:34px;padding:0 12px;font-size:14px;display:inline-flex;align-items:center;gap:8px}
+.chip i{width:12px;height:12px;border-radius:50%;display:inline-block}
+.chip.on{color:var(--ink);border-color:var(--mute)}
+.chip:not(.on) i{opacity:.25}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{font-weight:600;color:var(--mute);font-size:13px}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+.scroll{overflow-x:auto}
+tr.best td{font-weight:600}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+@media(max-width:900px){.grid2{grid-template-columns:1fr}}
+svg.chart{width:100%;height:300px;display:block}
+svg text{font:12px Inter,sans-serif;fill:var(--mute)}
+.ctrl{display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:14px;color:var(--mute);margin:6px 0 4px}
+.ctrl button{min-height:34px;font-size:14px;padding:0 10px}
+.ctrl button.on{background:var(--red);border-color:var(--red);color:#fff}
+#tip{position:fixed;z-index:20;pointer-events:none;display:none;max-width:340px;background:#0b0d0f;color:#eef1f3;border:1px solid #30363c;font-size:13px;line-height:1.45;padding:8px 10px;border-radius:6px}
+.empty{color:var(--mute);font-size:14px;padding:30px 0;text-align:center}
+</style>
+</head>
+<body>
+<div id="tip"></div>
+<div id="drop">Drop training logs to add them</div>
+
+<header>
+ <div class="wrap">
+  <div class="hrow">
+   <div>
+    <h1>ChessFish5 NNUE training</h1>
+    <p id="src">How the loss, learning rate and speed of each ChessFishTrainer run develop, epoch by epoch, and how runs compare.</p>
+   </div>
+   <div class="load">
+    <label class="btn">Add folder…<input type="file" id="dir" webkitdirectory multiple></label>
+    <label class="btn" style="background:#16191c;border-color:#30363c">Add files…<input type="file" id="file" multiple accept=".csv,text/csv"></label>
+    <button id="clear" type="button">Clear all</button>
+   </div>
+  </div>
+  <div class="figs">
+   <div class="fig"><b id="fRuns">–</b><span>Runs loaded</span></div>
+   <div class="fig ok"><b id="fBest">–</b><span id="fBestL">Best validation loss</span></div>
+   <div class="fig"><b id="fEpochs">–</b><span>Epochs (shown runs)</span></div>
+   <div class="fig"><b id="fSpeed">–</b><span>Positions per second (last run)</span></div>
+  </div>
+  <p class="hint"><b>Add folder…</b> and pick <code>nnue/trainer/results</code> (one <code>&lt;name&gt;.csv</code> per ChessFishTrainer run), or drop the files anywhere on this page. Adding a file again replaces that run (e.g. while it is still training). Everything is remembered in this browser.</p>
+ </div>
+</header>
+
+<section class="wrap sec" id="emptySec">
+ <div class="card empty">No runs loaded yet. Add the folder <code>nnue/trainer/results</code>.</div>
+</section>
+
+<section class="wrap sec" id="mainSec" hidden>
+ <div class="card">
+  <h2>Runs</h2>
+  <p class="note">Click a run to show or hide it in every chart. Bold: the lowest validation loss. "Gap" = validation − training loss at the end: close to 0 means the net learns chess, a growing gap means it memorises positions.</p>
+  <div class="chips" id="chips"></div>
+  <div class="scroll" style="margin-top:12px"><table id="runs"><thead><tr>
+   <th>Run</th><th>Started</th><th class="n">Positions</th><th class="n">H</th><th class="n">λ</th><th class="n">lr (drop/step)</th><th class="n">Epochs</th><th class="n">Best validation</th><th class="n">Final train</th><th class="n">Final validation</th><th class="n">Gap</th><th class="n">Time</th>
+  </tr></thead><tbody></tbody></table></div>
+ </div>
+
+ <div class="card" style="margin-top:20px">
+  <h2>Validation loss per epoch</h2>
+  <p class="note">The honest number: the loss on the 1% of positions the net never trains on. Lower is better. Epoch 0 = the random start.</p>
+  <div class="ctrl">Scale <button data-scale="lin" class="on">linear</button><button data-scale="log">log</button>
+   Start at epoch <button data-from="0">0</button><button data-from="1" class="on">1</button><button data-from="3">3</button></div>
+  <svg class="chart" id="cVal" role="img" aria-label="Validation loss per epoch"></svg>
+ </div>
+
+ <div class="grid2" style="margin-top:20px">
+  <div class="card">
+   <h2>Training vs validation</h2>
+   <p class="note">Solid: validation, dashed: training (average over the epoch). Thin line: the 10-second progress points.</p>
+   <svg class="chart" id="cTv" role="img" aria-label="Training and validation loss"></svg>
+  </div>
+  <div class="card">
+   <h2>Learning rate</h2>
+   <p class="note">The step size per epoch: it drops by the lr-drop factor every lr-step epochs.</p>
+   <svg class="chart" id="cLr" role="img" aria-label="Learning rate per epoch"></svg>
+  </div>
+  <div class="card">
+   <h2>Improvement per epoch</h2>
+   <p class="note">How much the validation loss dropped in each epoch, in % of the loss before it. Near 0: more epochs no longer help.</p>
+   <svg class="chart" id="cGain" role="img" aria-label="Validation improvement per epoch"></svg>
+  </div>
+  <div class="card">
+   <h2>Speed</h2>
+   <p class="note">Training positions per second in each epoch. Drops when the computer is busy or hot.</p>
+   <svg class="chart" id="cSpeed" role="img" aria-label="Positions per second per epoch"></svg>
+  </div>
+ </div>
+ <p class="note" style="margin:16px 0 40px">Each file is one run: ChessFishTrainer writes <code>nnue/trainer/results/&lt;name&gt;.csv</code> while it trains (settings in the lines starting with #, then one row for the start, every progress line and every epoch).</p>
+</section>
+
+<script>
+"use strict";
+const COLORS = ["#e8251a", "#2f7de1", "#2aa66a", "#d9a400", "#9b59d0", "#e07b39", "#1fa3a8", "#c9417f", "#7a8a1f", "#6b7280"];
+const STORE = "cf5-nnue-train-runs";
+let runs = [];                 // {name, file, meta:{}, rows:[{kind,epoch,positions,train,val,lr,seconds,pps}], on, color}
+let scale = "lin", fromEpoch = 1;
+
+// ---- loading ----
+function parse(file, text) {
+  const meta = {}, rows = [];
+  let header = null;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (line.startsWith("#")) {
+      const body = line.slice(1).trim(), c = body.indexOf(",");
+      if (c > 0) { const k = body.slice(0, c), v = body.slice(c + 1); if (k === "file") (meta.fileList ||= []).push(v); else meta[k] = v; }
+      continue;
+    }
+    const f = line.split(",");
+    if (!header) { header = f; continue; }
+    const r = Object.fromEntries(header.map((h, i) => [h, f[i]]));
+    const num = s => (s === undefined || s === "" ? null : Number(s));
+    rows.push({ kind: r.kind, epoch: num(r.epoch), positions: num(r.positions), train: num(r.train_loss), val: num(r.validation_loss),
+                lr: num(r.lr), seconds: num(r.seconds), pps: num(r.pos_per_s) });
+  }
+  if (!header || !header.includes("validation_loss")) return null;
+  return { name: meta.name || file.replace(/\.csv$/, ""), file, meta, rows };
+}
+function add(file, text) {
+  const r = parse(file, text);
+  if (!r) return false;
+  const old = runs.findIndex(x => x.file === file);
+  if (old >= 0) { r.on = runs[old].on; r.color = runs[old].color; runs[old] = r; }
+  else { r.on = true; r.color = COLORS[runs.length % COLORS.length]; runs.push(r); }
+  r.text = text;
+  return true;
+}
+function save() {
+  try { localStorage.setItem(STORE, JSON.stringify(runs.map(r => ({ file: r.file, text: r.text, on: r.on, color: r.color })))); } catch (e) {}
+}
+function restore() {
+  try {
+    const s = JSON.parse(localStorage.getItem(STORE) || "[]");
+    for (const x of s) if (add(x.file, x.text)) { const r = runs.find(y => y.file === x.file); r.on = x.on; r.color = x.color || r.color; }
+  } catch (e) {}
+}
+async function addFiles(list) {
+  for (const f of list) {
+    if (!/\.csv$/i.test(f.name)) continue;
+    add(f.name, await f.text());
+  }
+  save(); render();
+}
+document.getElementById("dir").onchange = e => { addFiles([...e.target.files]); e.target.value = ""; };
+document.getElementById("file").onchange = e => { addFiles([...e.target.files]); e.target.value = ""; };
+document.getElementById("clear").onclick = () => { runs = []; save(); render(); };
+const drop = document.getElementById("drop");
+addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("on"); });
+addEventListener("dragleave", e => { if (!e.relatedTarget) drop.classList.remove("on"); });
+addEventListener("drop", e => { e.preventDefault(); drop.classList.remove("on"); addFiles([...e.dataTransfer.files]); });
+
+// ---- helpers ----
+const epochs = r => r.rows.filter(x => x.kind === "epoch");
+const startRow = r => r.rows.find(x => x.kind === "start");
+function bestOf(r) { let b = null; for (const x of epochs(r)) if (x.val !== null && (!b || x.val < b.val)) b = x; return b; }
+const fmtLoss = v => v === null || v === undefined ? "–" : v.toFixed(v < 0.01 ? 6 : 5);
+const fmtInt = v => v === null || v === undefined ? "–" : Math.round(v).toLocaleString("en-US");
+function fmtTime(s) { s = Math.round(s); return s >= 3600 ? `${Math.floor(s / 3600)}h ${String(Math.floor(s / 60) % 60).padStart(2, "0")}m` : s >= 60 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s` : `${s}s`; }
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+// ---- tooltip ----
+const tip = document.getElementById("tip");
+function showTip(e, html) { tip.innerHTML = html; tip.style.display = "block"; const x = Math.min(e.clientX + 14, innerWidth - 360); tip.style.left = x + "px"; tip.style.top = (e.clientY + 14) + "px"; }
+function hideTip() { tip.style.display = "none"; }
+
+// ---- line chart ----
+// series: [{name, color, points:[[x,y,label]], dash, width, dots}]
+function chart(svg, series, o) {
+  const W = svg.clientWidth || 560, H = svg.clientHeight || 300, L = 70, R = 16, T = 12, B = 38;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const pts = series.flatMap(s => s.points).filter(p => p[1] !== null && isFinite(p[1]) && (!o.log || p[1] > 0));
+  if (!pts.length) { svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle">no data</text>`; return; }
+  let x0 = Math.min(...pts.map(p => p[0])), x1 = Math.max(...pts.map(p => p[0]));
+  if (x0 === x1) { x0 -= 1; x1 += 1; }
+  const tr = v => (o.log ? Math.log10(v) : v);
+  let y0 = Math.min(...pts.map(p => tr(p[1]))), y1 = Math.max(...pts.map(p => tr(p[1])));
+  if (o.zero && !o.log) y0 = Math.min(0, y0);
+  if (y0 === y1) { y0 -= Math.abs(y0) * 0.1 || 1; y1 += Math.abs(y1) * 0.1 || 1; }
+  const pad = (y1 - y0) * 0.06; y0 -= o.zero && !o.log && y0 === 0 ? 0 : pad; y1 += pad;
+  const X = x => L + (x - x0) / (x1 - x0) * (W - L - R), Y = v => T + (1 - (tr(v) - y0) / (y1 - y0)) * (H - T - B);
+  let g = "";
+  // y grid + labels
+  const ticks = [];
+  if (o.log) { for (let e = Math.floor(y0); e <= Math.ceil(y1); e++) for (const m of [1, 2, 5]) { const v = m * 10 ** e; if (Math.log10(v) >= y0 && Math.log10(v) <= y1) ticks.push(v); } }
+  else { const step = niceStep((y1 - y0) / 5); for (let v = Math.ceil(y0 / step) * step; v <= y1 + 1e-12; v += step) ticks.push(v); }
+  for (const v of ticks) { const y = Y(v); g += `<line x1="${L}" x2="${W - R}" y1="${y}" y2="${y}" stroke="var(--grid)"/><text x="${L - 8}" y="${y + 4}" text-anchor="end">${o.yfmt ? o.yfmt(v) : v}</text>`; }
+  // x ticks
+  const xs = niceStep((x1 - x0) / 8, true);
+  for (let v = Math.ceil(x0 / xs) * xs; v <= x1 + 1e-9; v += xs) { const x = X(v); g += `<line x1="${x}" x2="${x}" y1="${H - B}" y2="${H - B + 5}" stroke="var(--line)"/><text x="${x}" y="${H - B + 19}" text-anchor="middle">${+v.toFixed(2)}</text>`; }
+  g += `<line x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}" stroke="var(--line)"/>`;
+  g += `<text x="${(L + W - R) / 2}" y="${H - 3}" text-anchor="middle">${o.xlabel || ""}</text>`;
+  for (const s of series) {
+    const p = s.points.filter(q => q[1] !== null && isFinite(q[1]) && (!o.log || q[1] > 0));
+    if (!p.length) continue;
+    const d = p.map((q, i) => `${i ? "L" : "M"}${X(q[0]).toFixed(1)},${Y(q[1]).toFixed(1)}`).join("");
+    g += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.width || 2}" ${s.dash ? `stroke-dasharray="${s.dash}"` : ""} opacity="${s.opacity || 1}"/>`;
+    if (s.dots !== false) for (const q of p) g += `<circle cx="${X(q[0]).toFixed(1)}" cy="${Y(q[1]).toFixed(1)}" r="3.5" fill="${s.color}" data-tip="${esc(`<b>${s.name}</b><br>${q[2] || ""}`)}"/>`;
+  }
+  svg.innerHTML = g;
+  for (const c of svg.querySelectorAll("circle")) { c.onmousemove = e => showTip(e, c.dataset.tip); c.onmouseleave = hideTip; c.style.cursor = "default"; }
+}
+function niceStep(raw, integer) {
+  if (raw <= 0) return 1;
+  const e = 10 ** Math.floor(Math.log10(raw)), m = raw / e, s = (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * e;
+  return integer ? Math.max(1, Math.round(s)) : s;
+}
+const lossFmt = v => (v >= 0.01 ? v.toFixed(3) : v.toFixed(5));
+
+// ---- render ----
+function render() {
+  document.getElementById("emptySec").hidden = runs.length > 0;
+  document.getElementById("mainSec").hidden = runs.length === 0;
+  document.getElementById("fRuns").textContent = runs.length || "–";
+  const shown = runs.filter(r => r.on);
+  let best = null, bestRun = null;
+  for (const r of runs) { const b = bestOf(r); if (b && (!best || b.val < best.val)) { best = b; bestRun = r; } }
+  document.getElementById("fBest").textContent = best ? best.val.toFixed(6) : "–";
+  document.getElementById("fBestL").textContent = best ? `Best validation loss: ${bestRun.name}, epoch ${best.epoch}` : "Best validation loss";
+  document.getElementById("fEpochs").textContent = shown.length ? Math.max(...shown.map(r => epochs(r).length)) : "–";
+  const last = runs[runs.length - 1], le = last ? epochs(last).slice(-1)[0] : null;
+  document.getElementById("fSpeed").textContent = le ? fmtInt(le.pps) : "–";
+  if (!runs.length) return;
+
+  // chips
+  const chips = document.getElementById("chips");
+  chips.innerHTML = "";
+  for (const r of runs) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "chip" + (r.on ? " on" : "");
+    b.innerHTML = `<i style="background:${r.color}"></i>${esc(r.name)}`;
+    b.onclick = () => { r.on = !r.on; save(); render(); };
+    chips.appendChild(b);
+  }
+  // table
+  const tb = document.querySelector("#runs tbody");
+  tb.innerHTML = "";
+  for (const r of runs) {
+    const e = epochs(r), b = bestOf(r), lastE = e.slice(-1)[0], m = r.meta;
+    const total = e.reduce((s, x) => s + (x.seconds || 0), 0);
+    const planned = m.epochs ? ` / ${m.epochs}` : "";
+    const gap = lastE && lastE.val !== null && lastE.train !== null ? lastE.val - lastE.train : null;
+    const tr = document.createElement("tr");
+    if (r === bestRun) tr.className = "best";
+    tr.innerHTML = `<td><i style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${r.color};margin-right:6px"></i>${esc(r.name)}</td>
+      <td>${esc(m.started || "–")}</td><td class="n">${fmtInt(m.train_positions ? +m.train_positions : null)}</td><td class="n">${esc(m.hidden || "–")}</td>
+      <td class="n">${esc(m.lambda || "–")}</td><td class="n">${esc(m.lr || "–")} (×${esc(m.lr_drop || "?")}/${esc(m.lr_step || "?")})</td>
+      <td class="n">${e.length}${planned}</td><td class="n">${b ? `${fmtLoss(b.val)} <span style="color:var(--mute)">(e${b.epoch})</span>` : "–"}</td>
+      <td class="n">${fmtLoss(lastE ? lastE.train : null)}</td><td class="n">${fmtLoss(lastE ? lastE.val : null)}</td>
+      <td class="n">${gap === null ? "–" : (gap >= 0 ? "+" : "") + gap.toFixed(6)}</td><td class="n">${e.length ? fmtTime(total) : "–"}</td>`;
+    tr.title = (m.fileList || []).join("\n");
+    tb.appendChild(tr);
+  }
+
+  // validation per epoch
+  chart(document.getElementById("cVal"), shown.map(r => {
+    const pts = [];
+    const s = startRow(r);
+    if (s && fromEpoch === 0) pts.push([0, s.val, `random start<br>validation ${fmtLoss(s.val)}`]);
+    for (const e of epochs(r)) if (e.epoch >= fromEpoch) pts.push([e.epoch, e.val, `epoch ${e.epoch}<br>validation ${fmtLoss(e.val)}<br>training ${fmtLoss(e.train)}<br>lr ${e.lr}`]);
+    return { name: r.name, color: r.color, points: pts };
+  }), { log: scale === "log", xlabel: "epoch", yfmt: lossFmt });
+
+  // training vs validation (with progress points)
+  const tv = [];
+  for (const r of shown) {
+    const prog = r.rows.filter(x => (x.kind === "progress" || x.kind === "epoch") && x.train !== null && x.epoch >= Math.max(1, fromEpoch));
+    const total = +r.meta.train_positions || 0;
+    tv.push({ name: r.name + " (progress)", color: r.color, width: 1, opacity: .45, dots: false,
+              points: prog.map(x => [x.epoch - 1 + (total ? Math.min(1, x.positions / total) : 1), x.train]) });
+    tv.push({ name: r.name + " training", color: r.color, dash: "6 4",
+              points: epochs(r).filter(e => e.epoch >= Math.max(1, fromEpoch)).map(e => [e.epoch, e.train, `epoch ${e.epoch}<br>training ${fmtLoss(e.train)}`]) });
+    tv.push({ name: r.name + " validation", color: r.color,
+              points: epochs(r).filter(e => e.epoch >= Math.max(1, fromEpoch)).map(e => [e.epoch, e.val, `epoch ${e.epoch}<br>validation ${fmtLoss(e.val)}<br>gap ${(e.val - e.train).toFixed(6)}`]) });
+  }
+  chart(document.getElementById("cTv"), tv, { log: scale === "log", xlabel: "epoch", yfmt: lossFmt });
+
+  // learning rate
+  chart(document.getElementById("cLr"), shown.map(r => ({ name: r.name, color: r.color,
+    points: epochs(r).map(e => [e.epoch, e.lr, `epoch ${e.epoch}<br>lr ${e.lr}`]) })), { log: true, xlabel: "epoch", yfmt: v => v.toExponential(0) });
+
+  // improvement per epoch
+  chart(document.getElementById("cGain"), shown.map(r => {
+    const e = epochs(r), pts = [];
+    let prev = startRow(r) ? startRow(r).val : null;
+    for (const x of e) { if (prev !== null && x.val !== null && x.epoch >= Math.max(2, fromEpoch)) pts.push([x.epoch, (prev - x.val) / prev * 100, `epoch ${x.epoch}<br>${((prev - x.val) / prev * 100).toFixed(2)} % lower than the epoch before`]); prev = x.val; }
+    return { name: r.name, color: r.color, points: pts };
+  }), { xlabel: "epoch", zero: true, yfmt: v => v.toFixed(1) + "%" });
+
+  // speed
+  chart(document.getElementById("cSpeed"), shown.map(r => ({ name: r.name, color: r.color,
+    points: epochs(r).map(e => [e.epoch, e.pps, `epoch ${e.epoch}<br>${fmtInt(e.pps)} positions/s<br>${fmtTime(e.seconds)}`]) })),
+    { xlabel: "epoch", zero: true, yfmt: v => v >= 1e6 ? (v / 1e6).toFixed(1) + "M" : v >= 1e3 ? Math.round(v / 1e3) + "k" : v });
+}
+for (const b of document.querySelectorAll("[data-scale]")) b.onclick = () => { scale = b.dataset.scale; for (const x of document.querySelectorAll("[data-scale]")) x.classList.toggle("on", x === b); render(); };
+for (const b of document.querySelectorAll("[data-from]")) b.onclick = () => { fromEpoch = +b.dataset.from; for (const x of document.querySelectorAll("[data-from]")) x.classList.toggle("on", x === b); render(); };
+addEventListener("resize", () => { clearTimeout(window._rz); window._rz = setTimeout(render, 150); });
+restore();
+render();
+</script>
+</body>
+</html>

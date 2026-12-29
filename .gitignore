@@ -20,5 +20,7 @@ timing/results/
 ccrltest/results/
 ccrltest/engines/
 
-# NNUE data
+# NNUE data and trained nets (commit a net only when the engine uses it: git add -f nnue/nets/<file>)
 nnue/data/
+nnue/nets/
+nnue/trainer/results/
