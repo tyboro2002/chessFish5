@@ -285,7 +285,7 @@ inline bool TestNnueSaveLoad() {
 
     if (!nnue::Save(*a, good)) { std::cout << "  Save returned false for " << good << "\n"; return false; }
 
-    // 4 (header) + 4 (H) + (768*H + H + 2H + 1) floats * 4 bytes = 394,764 bytes for H = 128
+    // 4 (header) + 4 (H) + (768*H + H + 2H + 1) floats * 4 bytes
     const std::uintmax_t expectedSize = 8 + (std::uintmax_t)(nnue::NUM_FEATURES * nnue::H + nnue::H + 2 * nnue::H + 1) * 4;
     const std::uintmax_t size = fs::file_size(good);
     if (size != expectedSize) { std::cout << "  file size: expected " << expectedSize << ", got " << size << "\n"; ok = false; }

@@ -14,10 +14,10 @@
 #include <string>
 #include <vector>
 #include "Features.h"
+#include "NetSize.h"      // H: the hidden layer size
 
 namespace nnue {
 
-    constexpr int H = 128;              // hidden size (first layer)
     constexpr float EVAL_SCALE = 400.0f;
 
     struct Network {
@@ -26,7 +26,7 @@ namespace nnue {
         float W2[2 * H];                // first H: "us" (side to move), next H: "them"
         float b2;
     };
-    // Note: W1 is 768*128*4 bytes = 384 KB. Allocate a Network with new / std::make_unique,
+    // Note: W1 is 768*H*4 bytes (hundreds of KB). Allocate a Network with new / std::make_unique,
     // not as a local variable (that would be too big for the stack).
 
     // Sets every weight and bias to 0.
@@ -44,7 +44,7 @@ namespace nnue {
         std::mt19937 rng(seed);
 
         const float r1 = 1.0f / std::sqrt(32.0f);     // W1 range: +-0.177
-        const float r2 = 1.0f / std::sqrt(2.0f * H);  // W2 range: +-0.0625 (for H = 128)
+        const float r2 = 1.0f / std::sqrt(2.0f * H);  // W2 range: +-1/sqrt(2H)
 
         // Two distributions (no randomness of their own): each turns rng's next raw number
         // into a float spread evenly over its range. d1 for W1, d2 for W2.
@@ -67,7 +67,7 @@ namespace nnue {
 
     // acc = b1 + sum of the W1 rows of all active features of `st` from `perspective`.
     inline void Accumulate(const Network& net, const GameState& st, int perspective, float acc[H]) {
-        std::memcpy(acc, net.b1, sizeof(net.b1)); // copy all 128 values
+        std::memcpy(acc, net.b1, sizeof(net.b1)); // copy all H values
         int features[MAX_ACTIVE] = {};
         const int n = ActiveFeatures(st, perspective, features);
         for (int k = 0; k < n; ++k) {           // every piece on the board
@@ -129,7 +129,7 @@ namespace nnue {
         return f.good();                                   // false if any write failed (e.g. disk full)
     }
 
-    // The size of a network file: "CFN1" + H, then W1, b1, W2 and b2 (394,764 bytes for H = 128).
+    // The size of a network file: "CFN1" + H, then W1, b1, W2 and b2 (4 + 4 + (768*H + H + 2H + 1) * 4 bytes).
     constexpr std::size_t NET_FILE_BYTES = 4 + sizeof(int32_t) + sizeof(Network::W1) + sizeof(Network::b1) +
                                            sizeof(Network::W2) + sizeof(Network::b2);
 

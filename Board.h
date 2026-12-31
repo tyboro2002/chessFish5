@@ -4,6 +4,7 @@
 #include <cstring>
 #include <vector>
 #include <unordered_map>
+#include "nnue/NetSize.h"   // nnue::H: the size of the NNUE accumulator below
 struct Bitboards {
     uint64_t whitePawns;
     uint64_t whiteKnights;
@@ -77,7 +78,7 @@ struct GameState {
 
     // NNUE accumulator cache (phase 7): the first layer for both views (White's, Black's) as int16,
     // valid for the pieces in nnueBoards. A child position is a copy of its parent, so it inherits this.
-    mutable int16_t nnueAcc[2][128];
+    mutable int16_t nnueAcc[2][nnue::H];
     mutable Bitboards nnueBoards;
     mutable bool nnueValid = false;
 };

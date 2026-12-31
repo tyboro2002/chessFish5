@@ -26,7 +26,7 @@
 
 namespace nnue {
 
-    // The same shape as Network: one gradient per weight. 384 KB: create it with std::make_unique.
+    // The same shape as Network: one gradient per weight (as big as a Network): create it with std::make_unique.
     struct Gradients {
         float W1[NUM_FEATURES][H];
         float b1[H];

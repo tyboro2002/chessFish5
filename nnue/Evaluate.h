@@ -107,9 +107,7 @@ namespace nnue {
         return st.whiteToMove ? cp : -cp;                                          // -> White's view
     }
 
-    static_assert(H == 128, "GameState::nnueAcc in Board.h is sized for H = 128");
-
-    // Adds one W1 row (128 int16) to an accumulator.
+    // Adds one W1 row (H int16 values) to an accumulator.
     inline void AddRow(int16_t* acc, const int16_t* row) { for (int j = 0; j < H; ++j) acc[j] += row[j]; }
 
     // Rebuilds the cached accumulator of `st` for both views (WHITE, BLACK) from scratch,
@@ -119,8 +117,8 @@ namespace nnue {
 
         // 1. Both views start from b1.
         //    std::copy(first, last, destination): copies the elements from `first` up to (not including) `last`
-        //    into `destination`. q.b1 = the first of the 128 b1 values, q.b1 + H = just past the last one,
-        //    so this copies all 128 b1 values into the accumulator of that view.
+        //    into `destination`. q.b1 = the first of the H b1 values, q.b1 + H = just past the last one,
+        //    so this copies all H b1 values into the accumulator of that view.
         std::copy(q.b1, q.b1 + H, st.nnueAcc[WHITE]);   // White's view = b1
         std::copy(q.b1, q.b1 + H, st.nnueAcc[BLACK]);   // Black's view = b1
 
@@ -210,7 +208,7 @@ namespace nnue {
     // Loads `path` into a NEW network and only then replaces g_net: a file that fails to load leaves the
     // current network (or none) as it was. Returns false if the file can't be loaded.
     inline bool LoadEvalFile(const std::string& path) {
-        auto net = std::make_unique<Network>();      // 384 KB: on the heap
+        auto net = std::make_unique<Network>();      // 768*H floats: on the heap
         if (path.empty() || !Load(*net, path)) return false;   // g_net stays as it was
         g_net = std::move(net);                      // the old network (if any) is freed here
         g_netFile = path;
