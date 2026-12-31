@@ -22,7 +22,7 @@ struct Engine {
     std::string label = "";    // optional readable description for the viewer
     std::string options = "";  // optional UCI options, e.g. "Hash=32" (separate with ;)
 };
-inline const Engine ENGINE = { "v14-dev", "", "Pruning: log LMR, null move R=3+d/4, RFP, LMP, qsearch SEE" };
+inline const Engine ENGINE = { "v16.1", "v16.1", "NNUE gen2+gen3+gen4 net (768-2x128-1)" };
 
 // --- The opponents ------------------------------------------------------------------------------
 // Engines with a published CCRL Blitz (2'+1") rating. Each one is downloaded from GitHub at its
@@ -47,14 +47,22 @@ struct Opponent {
 inline const std::vector<Opponent> OPPONENTS = {
     { "Stash 15.3",     2172, "https://github.com/mhouppin/stash-bot", "v15.3",   "cd src && make -j4 ARCH=x86-64-modern EXE=stash", "src/stash", false }, // elo to low in compare with mine
     { "Stash 17.0",     2296, "https://github.com/mhouppin/stash-bot", "v17.0",   "cd src && make -j4 ARCH=x86-64-modern EXE=stash", "src/stash" , false},  // elo to low in compare with mine
-    { "Drofa 2.0.0",    2419, "https://github.com/justNo4b/Drofa",    "2.0.0",   "make -j4", "Drofa_dev" },   // fixed 250 MB hash (no Hash option)
+    { "Drofa 2.0.0",    2419, "https://github.com/justNo4b/Drofa",    "2.0.0",   "make -j4", "Drofa_dev", false },   // fixed 250 MB hash (no Hash option) and elo to low in compare with mine
     // Cinnamon 2.4 hangs on its first move at 60s (15 of 16 time losses there): replaced by Drofa
     { "Cinnamon 2.4",   2323, "https://github.com/gekomad/Cinnamon",   "v2.4",    "cd src && make -j4 cinnamon64-modern", "src/cinnamon", false },
-    { "Stash 19.0",     2472, "https://github.com/mhouppin/stash-bot", "v19.0",   "cd src && make -j4 ARCH=x86-64-modern EXE=stash", "src/stash" },
-    { "Stash 20.0.1",   2510, "https://github.com/mhouppin/stash-bot", "v20.0.1", "cd src && make -j4 ARCH=x86-64-modern EXE=stash", "src/stash" },
-    { "WyldChess 1.51", 2602, "https://github.com/Mk-Chan/WyldChess",  "v1.51",   "cd src && make -j4", "src/wyldchess" },
-    { "Stash 21.0",     2713, "https://github.com/mhouppin/stash-bot", "v21.0",   "cd src && make -j4 ARCH=x86-64-modern EXE=stash", "src/stash" },
-    { "Belette 3.0.0",  2804, "https://github.com/vincentbab/Belette",  "v3.0.0",  "make -j4 release", "build/Release/bin/belette" },
+    { "Stash 19.0",     2472, "https://github.com/mhouppin/stash-bot", "v19.0",   "cd src && make -j4 ARCH=x86-64-modern EXE=stash", "src/stash", false }, // elo to low in compare with mine
+    { "Stash 20.0.1",   2510, "https://github.com/mhouppin/stash-bot", "v20.0.1", "cd src && make -j4 ARCH=x86-64-modern EXE=stash", "src/stash", false }, // elo to low in compare with mine
+    { "WyldChess 1.51", 2602, "https://github.com/Mk-Chan/WyldChess",  "v1.51",   "cd src && make -j4", "src/wyldchess", false }, // elo to low in compare with mine
+    { "Stash 21.0",     2713, "https://github.com/mhouppin/stash-bot", "v21.0",   "cd src && make -j4 ARCH=x86-64-modern EXE=stash", "src/stash", false }, // elo to low in compare with mine
+    { "Belette 3.0.0",  2804, "https://github.com/vincentbab/Belette",  "v3.0.0",  "make -j4 release", "build/Release/bin/belette", false }, // elo to low in compare with mine
+    { "Weiss 1.0",      2896, "https://github.com/TerjeKir/weiss",            "v1.0",   "cd src && make -j4", "src/weiss" },
+    { "Altair 3.0.0",   2999, "https://github.com/Alex2262/AltairChessEngine", "v3.0.0", "make -j4", "Altair" },
+    { "Weiss 1.2",      3055, "https://github.com/TerjeKir/weiss",            "v1.2",   "cd src && make -j4", "src/weiss" },
+    { "Bit-Genie 9",    3087, "https://github.com/Aryan1508/Bit-Genie",       "v9",     "cd src && make -j4", "src/Bit-Genie" },
+    { "Stash 29.0",     3128, "https://github.com/mhouppin/stash-bot",        "v29.0",  "cd src && make -j4 ARCH=x86-64-modern EXE=stash", "src/stash" },
+    { "Weiss 1.3",      3138, "https://github.com/TerjeKir/weiss",      "v1.3",  "cd src && make -j4", "src/weiss" },
+    { "Stash 30.0",     3153, "https://github.com/mhouppin/stash-bot",  "v30.0", "cd src && make -j4 ARCH=x86-64-modern EXE=stash", "src/stash" },
+    { "Stash 31.0",     3208, "https://github.com/mhouppin/stash-bot",  "v31.0", "cd src && make -j4 ARCH=x86-64-modern EXE=stash", "src/stash" },
     // These two need extra compilers in WSL (Go / Rust). Install them first, then set enabled to true.
     { "Blunder 8.5.5",  2662, "https://github.com/algerbrex/blunder",  "v8.5.5",  "go build -o blunder ./blunder", "blunder", false },
     { "Tantabus 2.0.0", 2553, "https://github.com/analog-hors/tantabus", "v2.0.0", "cargo build --release -p tantabus-uci", "target/release/tantabus-uci", false },

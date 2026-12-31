@@ -76,7 +76,7 @@ target_link_libraries(ChessFish5UCI
 # The NNUE net of this version. Released nets live in nnue/release/ (tracked by git, see its README.md);
 # training output in nnue/nets/ is git-ignored. The UCI engine has this net built in (NNUE_EMBED_FILE: no file needed
 # at runtime, so builds of old tags keep their own net); the UCI option EvalFile can load another one.
-set(NNUE_RELEASE_NET "${CMAKE_SOURCE_DIR}/nnue/release/v16nnue-768-2x128-1.nnue")
+set(NNUE_RELEASE_NET "${CMAKE_SOURCE_DIR}/nnue/release/v16.1nnue-768-2x128-1.nnue")
 target_compile_definitions(ChessFish5UCI PRIVATE
     NNUE_EMBED_FILE="${NNUE_RELEASE_NET}"
     NNUE_DEFAULT_NET="${NNUE_RELEASE_NET}")
@@ -164,7 +164,7 @@ target_compile_definitions(ChessFishTiming PRIVATE
 target_link_libraries(ChessFishTiming Threads::Threads)
 
 # NNUE data generator (phase 3): self-play games -> training positions "<fen> | <score> | <result>".
-# Run: ChessFishDatagen [games] [depth] [seed] [file]  (see nnue/datagen/main_datagen.cpp).
+# Run: ChessFishDatagen [--net <embedded>|<empty>|<file>] [games] [depth] [seed] [file]  (see nnue/datagen/main_datagen.cpp).
 # A file name without a folder goes into nnue/data/ of this project (git-ignored).
 add_executable(ChessFishDatagen nnue/datagen/main_datagen.cpp)
 target_compile_options(ChessFishDatagen PRIVATE
@@ -174,6 +174,9 @@ target_compile_options(ChessFishDatagen PRIVATE
     $<$<CONFIG:RelWithDebInfo>:-march=native>
 )
 target_compile_definitions(ChessFishDatagen PRIVATE DATAGEN_DATA_DIR="${CMAKE_SOURCE_DIR}/nnue/data")
+# The release net built in, as in ChessFish5UCI: the default evaluation of the data generator (--net <embedded>)
+target_compile_definitions(ChessFishDatagen PRIVATE NNUE_EMBED_FILE="${NNUE_RELEASE_NET}")
+set_source_files_properties(nnue/datagen/main_datagen.cpp PROPERTIES OBJECT_DEPENDS "${NNUE_RELEASE_NET}")
 
 # NNUE trainer (phase 4): trains the network on the data from ChessFishDatagen.
 # Run: ChessFishTrainer [options] [files or folders]  (see nnue/trainer/main_trainer.cpp).

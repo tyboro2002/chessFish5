@@ -35,7 +35,7 @@ trap 'rm -rf "$work"' EXIT
 printf '#include "uci/UCIEngine.h"\nint main() { return RunUCI(); }\n' > "$work/main.cpp"
 
 # The NNUE net built into every program (the same file as NNUE_RELEASE_NET in CMakeLists.txt)
-net="$project/nnue/release/v16nnue-768-2x128-1.nnue"
+net="$project/nnue/release/v16.1nnue-768-2x128-1.nnue"
 [ -f "$net" ] || { echo "NNUE net missing: $net"; exit 1; }
 
 mkdir -p "$out"

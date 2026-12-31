@@ -47,21 +47,25 @@ inline constexpr Mode MODE = Mode::RoundRobin;
 
 //   { name, ref, label, options }   - label and options are optional: { "v7", "v7" } works too
 inline const std::vector<Version> VERSIONS = {
+
+    //{ "gen2",   "v16", "v16 code + gen2 net",           "EvalFile=/mnt/c/Users/tybov/source/repos/chessFish5/nnue/nets/gen2-e20.nnue" },
+    //{"v16.1", "v16.1", "NNUE gen4"},
+    //{ "v16",    "v16", "NNUE gen1" },
     //{ "dev", "", "ASP" },   // the code in your folder right now
-    { "v15", "v15", "Aspiration windows" },
-    { "v14", "v14", "Pruning: log LMR, null move R=3+d/4, RFP, LMP, qsearch SEE" },
-    { "v13", "v13", "Move ordering: history penalty, countermove, SEE" },
-    // { "v12", "v12", "Expect more moves" },    // only increases for games with a clock here its fixed movetime saving time in one doesnt help for another
-    // { "v11", "v11", "Time management + no depth cap" },    // only increases for games with a clock here its fixed movetime saving time in one doesnt help for another
-    { "v10", "v10", "twofold repetition" },
-    { "v9", "v9", "Speed: 2.5x faster search" },
-    { "v8", "v8", "PVS + LMR" },
-    { "pp", "passed_pawn_bonus", "Passed pawn bonus" },   // in a gauntlet: the one that plays all the others
-    { "v7", "v7", "Speed: fast legality check" },
-    { "v6", "v6", "PeSTO evaluation" },
-    { "v5", "v5", "LMR (late move reductions)" },
-    { "v4", "v4", "Null-move pruning" },
-    { "v3", "v3", "Quiescence search" },
+    //{ "v15", "v15", "Aspiration windows" },
+    //{ "v14", "v14", "Pruning: log LMR, null move R=3+d/4, RFP, LMP, qsearch SEE" },
+    //{ "v13", "v13", "Move ordering: history penalty, countermove, SEE" },
+    //// { "v12", "v12", "Expect more moves" },    // only increases for games with a clock here its fixed movetime saving time in one doesnt help for another
+    //// { "v11", "v11", "Time management + no depth cap" },    // only increases for games with a clock here its fixed movetime saving time in one doesnt help for another
+    //{ "v10", "v10", "twofold repetition" },
+    //{ "v9", "v9", "Speed: 2.5x faster search" },
+    //{ "v8", "v8", "PVS + LMR" },
+    //{ "pp", "passed_pawn_bonus", "Passed pawn bonus" },   // in a gauntlet: the one that plays all the others
+    //{ "v7", "v7", "Speed: fast legality check" },
+    //{ "v6", "v6", "PeSTO evaluation" },
+    //{ "v5", "v5", "LMR (late move reductions)" },
+    //{ "v4", "v4", "Null-move pruning" },
+    //{ "v3", "v3", "Quiescence search" },
 };
 
 // --- How both sides play: time controls -----------------------------------------------------
@@ -130,7 +134,7 @@ inline constexpr double SPRT_BETA = 0.05;  // chance to miss a real improvement 
 // Subfolder of comparetest/results for this bench. Use a new name to keep a bench separate
 // (e.g. "2026-12-22 pp vs old versions"), or the same name to continue and add to an earlier one.
 // "" = the results folder itself. Load that folder's files into viewer.html to see the bench.
-inline const std::string RUN_FOLDER = "general_compares_64"; //"general_compares_64"; //"general_compares";
+inline const std::string RUN_FOLDER = "v16.3 gen4 nets"; //"general_compares_64"; //"general_compares";
 
 // Every game is written to
 //   comparetest/results/<RUN_FOLDER>/<time control>/<name>@<commit>-vs-<name>@<commit>_games.txt

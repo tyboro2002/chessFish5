@@ -1,11 +1,16 @@
 // ChessFishDatagen (NNUE phase 3c): self-play games -> training data for the NNUE trainer.
 //
-//   ChessFishDatagen [games] [depth] [seed] [file]
+//   ChessFishDatagen [--net <net>] [games] [depth] [seed] [file]
+//     --net  the evaluation the search uses (may stand anywhere on the line):
+//              <embedded>  the net built into this program (the release net; the default when there is one)
+//              <file>      a .nnue file, e.g. a newly trained net (nnue/nets/...)
+//              <empty>     no net: PeSTO (EvaluateMaterial), as for gen1
+//            A net that can't be loaded stops the program: no silent fall-back to PeSTO.
 //     games  number of games to play                 (default 1000)
 //     depth  search depth per move                   (default 8)
 //     seed   seed for the random opening moves       (default 1; the same seed gives the same games)
 //     file   output file; a name without a folder goes into nnue/data/ of this project
-//            (default nnue/data/datagen-d<depth>-s<seed>.txt)
+//            (default nnue/data/datagen-d<depth>-s<seed>.txt, or datagen-nnue-d<depth>-s<seed>.txt with a net)
 //
 // Every kept position becomes one line "<fen> | <score> | <result>" (see Data.h). The lines of a game are
 // written as soon as the game is over, and the file is opened for APPENDING: a stopped run loses at most the
@@ -51,18 +56,38 @@ namespace {
 } // namespace
 
 int main(int argc, char **argv) {
+    // Take "--net <net>" out first; what is left are the numbered arguments as before (args[0] = program name).
+    std::string netArg = nnue::HasEmbeddedNet() ? "<embedded>" : "<empty>";
+    std::vector<char *> args;
+    for (int i = 0; i < argc; ++i) {
+        if (std::string(argv[i]) == "--net") {
+            if (i + 1 >= argc) { std::cerr << "--net needs a value: <embedded>, <empty> or a .nnue file\n"; return 2; }
+            netArg = argv[++i];
+        } else args.push_back(argv[i]);
+    }
+    argc = (int)args.size();
+    argv = args.data();
+
     long long games = 0, depth = 0, seed = 0;
     if (argc > 5 || !ArgNumber(argc, argv, 1, 1000, games) || !ArgNumber(argc, argv, 2, 8, depth) ||
         !ArgNumber(argc, argv, 3, 1, seed) || depth > 64) {
-        std::cerr << "usage: ChessFishDatagen [games] [depth] [seed] [file]\n"
+        std::cerr << "usage: ChessFishDatagen [--net <embedded>|<empty>|<file>] [games] [depth] [seed] [file]\n"
                      "       games, depth (1-64) and seed are whole numbers > 0\n";
         return 2;
     }
 
+    // The evaluation. Loaded before anything is written, so a wrong net never produces a file.
+    if (netArg == "<empty>") nnue::g_net.reset();                       // PeSTO
+    else if (netArg == "<embedded>") {
+        if (!nnue::LoadEmbeddedNet()) { std::cerr << "this program has no embedded net (use --net <file> or --net <empty>)\n"; return 1; }
+    } else if (!nnue::LoadEvalFile(netArg)) { std::cerr << "cannot load the net " << netArg << "\n"; return 1; }
+    const bool useNet = nnue::g_net != nullptr;
+
     // Where the data goes: an argument with a folder is used as given, a bare name goes into nnue/data/.
     namespace fs = std::filesystem;
     fs::path file = argc > 4 ? fs::path(argv[4])
-                             : fs::path("datagen-d" + std::to_string(depth) + "-s" + std::to_string(seed) + ".txt");
+                             : fs::path(std::string(useNet ? "datagen-nnue-d" : "datagen-d") + std::to_string(depth) +
+                                        "-s" + std::to_string(seed) + ".txt");
     if (!file.has_parent_path()) file = fs::path(DATAGEN_DATA_DIR) / file;
     std::error_code ec;
     fs::create_directories(file.parent_path(), ec);
@@ -73,6 +98,7 @@ int main(int argc, char **argv) {
     set.depth = (int)depth;
     std::mt19937 rng((uint32_t)seed);
     std::cout << "ChessFishDatagen: " << games << " games, depth " << depth << ", seed " << seed
+              << "\n  evaluation: " << (useNet ? "NNUE " + nnue::g_netFile : std::string("PeSTO (no net)"))
               << "\n  output: " << file.string() << " (appending)\n" << std::flush;
 
     std::vector<nnue::TrainingPos> positions;   // one game at a time (a GameState is about 1 KB)
