@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ChessFish5 on the CCRL list</title>
+<title>CCRL - ChessFish5</title>
+<link rel="icon" href='data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"%3E%3Crect width="64" height="64" rx="14" fill="%23b7791f"/%3E%3Cpath fill="%23fff" d="M21 12h22v11a11 11 0 0 1-22 0z"/%3E%3Cpath stroke="%23fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none" d="M21 16h-6a7 7 0 0 0 7 9M43 16h6a7 7 0 0 1-7 9"/%3E%3Crect fill="%23fff" x="29" y="33" width="6" height="9"/%3E%3Crect fill="%23fff" x="21" y="42" width="22" height="7" rx="2"/%3E%3C/svg%3E'>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -2320,7 +2321,23 @@ try { files = JSON.parse(localStorage.getItem(STORE) || '{}') || {}; } catch (e)
  for (const k of loose) { if (!files[name + '/' + k]) files[name + '/' + k] = files[k]; delete files[k]; }
  try { localStorage.setItem(STORE, JSON.stringify(files)); } catch (e) {}
 })();
-const save = () => { try { localStorage.setItem(STORE, JSON.stringify(files)); } catch (e) { $('runNow').textContent = '(too much to keep in this browser: it will be gone after a reload)'; } };
+// The loaded files are kept in IndexedDB: localStorage holds only about 5 MB per site (shared by all file:// pages),
+// too little for several runs. Older versions of this page kept them in localStorage: those are moved over once.
+const IDB = (() => {
+ let dbp = null;
+ const open = () => dbp || (dbp = new Promise((res, rej) => {
+  const r = indexedDB.open('chessfish-viewers', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('kv');
+  r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+ }));
+ const tx = (mode, fn) => open().then(db => new Promise((res, rej) => {
+  const t = db.transaction('kv', mode), q = fn(t.objectStore('kv'));
+  t.oncomplete = () => res(q.result); t.onerror = t.onabort = () => rej(t.error);
+ }));
+ return { get: k => tx('readonly', s => s.get(k)), set: (k, v) => tx('readwrite', s => s.put(v, k)) };
+})();
+const save = () => IDB.set(STORE, files).then(() => { try { localStorage.removeItem(STORE); } catch (e) {} })
+ .catch(e => { $('runNow').textContent = '(could not keep the files in this browser: they will be gone after a reload)'; console.log(e); });
 const TCRE = /^\d+(\.\d+)?s\+\d+(\.\d+)?s$/;
 function splitKey(key) {
  const parts = key.split('/'), base = parts.pop();
@@ -2731,7 +2748,15 @@ addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', e => { e.preventDefault(); dragDepth = 0; $('drop').classList.remove('on'); addFiles([...e.dataTransfer.files]); });
 new ResizeObserver(() => { if (cur) { drawTrend(); drawClocks(); drawTimeUse(); } }).observe($('trend'));
 new ResizeObserver(() => { if (selGame) drawMat(); }).observe($('mat'));
-rebuild();
+rebuild();   // first whatever an older version of this page left in localStorage, then the files from IndexedDB
+IDB.get(STORE).then(saved => {
+ const old = files;
+ files = saved && typeof saved === 'object' ? saved : {};
+ let moved = 0;
+ for (const k in old) if (!(k in files)) { files[k] = old[k]; moved++; }
+ if (moved) save(); else { try { localStorage.removeItem(STORE); } catch (e) {} }
+ rebuild();
+}).catch(e => console.log('IndexedDB not available, files are kept only until a reload:', e));
 
 }
 </script>
