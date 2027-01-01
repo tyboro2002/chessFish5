@@ -12,7 +12,7 @@ table.wrap td:first-child { white-space: normal; }
   <div class="band">
     <div class="kicker">ChessFish5 · Evaluation</div>
     <h1>NNUE guide</h1>
-    <div class="sub"><b>NNUE</b> (efficiently updatable neural network) is the evaluation that every strong engine uses today. It replaces the hand-written score (PeSTO tables) by a small neural network that has learned from millions of positions. Part 1 explains how it works; part 2 describes ChessFish5's own implementation, from the inputs to the trained net inside the engine (v16), and its results.</div>
+    <div class="sub"><b>NNUE</b> (efficiently updatable neural network) is the evaluation that every strong engine uses today. It replaces the hand-written score (PeSTO tables) by a small neural network that has learned from millions of positions. Part 1 explains how it works; part 2 describes ChessFish5's own implementation, from the inputs to the trained net inside the engine (v16, v16.1), how the nets are improved round by round, and its results.</div>
   </div>
 <pre class="term">side to move's view:  768 inputs ──► 128 "us"   ──┐
                                                    ├──► clamp(0,1) ──► score
@@ -37,10 +37,11 @@ other side's view:    768 inputs ──► 128 "them" ──┘</pre>
     <div><b>15</b> The net in the engine</div>
     <div><b>16</b> Speed: int16 and the incremental accumulator</div>
     <div><b>17</b> Results</div>
-    <div><b>18</b> Status and roadmap</div>
-    <div><b>19</b> Tests</div>
+    <div><b>18</b> The data loop in practice</div>
+    <div><b>19</b> Status and roadmap</div>
+    <div><b>20</b> Tests</div>
   </div>
-  <div class="meta">Files: nnue/Features.h · nnue/Network.h · nnue/Evaluate.h · nnue/datagen/ · nnue/trainer/ · nnue/release/ · engines/Minimax.h · uci/UCIEngine.h · Board.h · tests/Nnue.h. Up to date with v16 (December 2026): phases 1–7 done.</div>
+  <div class="meta">Files: nnue/Features.h · nnue/Network.h · nnue/Evaluate.h · nnue/datagen/ · nnue/trainer/ · nnue/release/ · engines/Minimax.h · uci/UCIEngine.h · Board.h · tests/Nnue.h. Up to date with v16.1 (January 2027): phases 1–7 done, data rounds gen2–gen4, H = 256 under test.</div>
 </div>
 
 <div class="section">
@@ -3885,6 +3886,7 @@ other side's view:    768 inputs ──► 128 "them" ──┘</pre>
 <h2>9 · Files</h2>
 <table class="wrap"><tr><th>File / folder</th><th>What</th><th>Phase</th></tr>
 <tr><td><code>nnue/Features.h</code></td><td>feature encoding: 768 inputs per view</td><td>1</td></tr>
+<tr><td><code>nnue/NetSize.h</code></td><td><code>H</code>, the hidden size, defined once: the network, the trainer, the int16 net and the cache in <code>GameState</code> all follow it</td><td>—</td></tr>
 <tr><td><code>nnue/Network.h</code></td><td>the float network: forward pass, random start, save/load, load from memory</td><td>2, 4</td></tr>
 <tr><td><code>nnue/datagen/</code></td><td><code>Data.h</code> (one position per text line), <code>SelfPlay.h</code> (one self-play game), <code>main_datagen.cpp</code> = <b>ChessFishDatagen</b></td><td>3</td></tr>
 <tr><td><code>nnue/trainer/</code></td><td><code>Loss.h</code>, <code>Gradients.h</code>, <code>Adam.h</code>, <code>Dataset.h</code>, <code>main_trainer.cpp</code> = <b>ChessFishTrainer</b>, <code>viewer.html</code> (charts of training runs)</td><td>4</td></tr>
@@ -3908,7 +3910,7 @@ other side's view:    768 inputs ──► 128 "them" ──┘</pre>
 
 <h2>11 · Network.h</h2>
 <table class="wrap"><tr><th>Name</th><th>What</th></tr>
-<tr><td><code>H = 128</code>, <code>EVAL_SCALE = 400</code></td><td>hidden size; output × 400 = centipawns</td></tr>
+<tr><td><code>H</code> (from <code>NetSize.h</code>), <code>EVAL_SCALE = 400</code></td><td>hidden size (128 in v16 and v16.1, 256 on the <code>h256</code> branch); output × 400 = centipawns</td></tr>
 <tr><td><code>struct Network</code></td><td><code>W1[768][H]</code>, <code>b1[H]</code>, <code>W2[2H]</code>, <code>b2</code> (floats). 384 KB: create it with <code>std::make_unique</code>, never as a local variable</td></tr>
 <tr><td><code>Clear</code>, <code>ClippedReLU</code>, <code>ClippedReLUSlope</code></td><td>all to 0; <code>clamp(x, 0, 1)</code>; its slope (1 inside 0…1, 0 outside: used by the trainer)</td></tr>
 <tr><td><code>Accumulate</code>, <code>Forward</code></td><td>the accumulator of one view; the whole network (us = side to move, them = other side). The float reference everything is tested against</td></tr>
@@ -3927,7 +3929,8 @@ other side's view:    768 inputs ──► 128 "them" ──┘</pre>
 <tr><td>b1: H floats</td><td class="n">512</td></tr>
 <tr><td>W2: 2H floats</td><td class="n">1,024</td></tr>
 <tr><td>b2: 1 float</td><td class="n">4</td></tr>
-<tr><td><b>total for H = 128</b> (<code>NET_FILE_BYTES</code>)</td><td class="n"><b>394,764</b></td></tr></table>
+<tr><td><b>total for H = 128</b> (<code>NET_FILE_BYTES</code>)</td><td class="n"><b>394,764</b></td></tr>
+<tr><td>total for H = 256</td><td class="n">789,516</td></tr></table>
 <p>Loading refuses a missing file, another header, another H, and a file that is too short <i>or too long</i>, instead of reading garbage; the network then stays as it was.</p>
 <p><b>Why little-endian, and not big-endian ("network byte order")?</b> That name comes from internet protocols, not from neural networks. Every CPU ChessFish5 runs on (x86/x64, ARM) is little-endian, so the bytes are written and read as they are. Stockfish's <code>.nnue</code> files do the same. Two <code>static_assert</code>s in <code>Network.h</code> stop the build on a CPU where this would be wrong.</p>
 <p><b>Names of released nets</b> (<code>nnue/release/</code>): <code>&lt;version&gt;nnue-&lt;inputs&gt;-2x&lt;hidden&gt;-&lt;outputs&gt;.nnue</code>, e.g. <code>v16nnue-768-2x128-1.nnue</code>. Never change or reuse a released name.</p>
@@ -3941,7 +3944,7 @@ r1bqkbr1/pppppppp/7n/n7/5P2/N1P4N/PP1PP1PP/R1BQKB1R w KQq - 5 5 | 33 | 0</pre>
 <tr><td><code>Data.h</code></td><td><code>TrainingPos</code>; <code>ToLine</code> / <code>FromLine</code>. <code>FromLine</code> refuses a line without exactly two <code>|</code>, a score that is not a whole number, a result other than 0 / 0.5 / 1; a <code>\r</code> at the end (Windows line endings) is allowed</td></tr>
 <tr><td><code>KeepPosition</code></td><td>keeps only quiet positions: not in check; the best move is not a capture, en passant or promotion; no mate score; not a position that already occurred in the game (the search may have scored a repetition as a draw, which the network can't see)</td></tr>
 <tr><td><code>PlaySelfPlayGame</code></td><td>8 random plies (every game different), then the normal search (iterative deepening with all pruning) to a fixed depth for every move; the score of the last finished depth comes through <code>g_searchInfoCallback</code>. Fresh transposition table per game; at most 400 plies (then a draw). At the end every kept position of the game gets the result</td></tr>
-<tr><td><code>ChessFishDatagen [games] [depth] [seed] [file]</code></td><td>defaults 1000 games, depth 8, seed 1; a bare file name goes into <code>nnue/data/</code>; appends, and writes each game as soon as it is over (a stopped run loses only the game in progress)</td></tr></table>
+<tr><td><code>ChessFishDatagen [--net &lt;net&gt;] [games] [depth] [seed] [file]</code></td><td><code>--net</code>: <code>&lt;embedded&gt;</code> (the release net built in, the default), a <code>.nnue</code> file, or <code>&lt;empty&gt;</code> for PeSTO; a net that can't be loaded stops the program (no silent PeSTO). The evaluation used is printed at the start. Defaults 1000 games, depth 8, seed 1; a bare file name goes into <code>nnue/data/</code>; appends, and writes each game as soon as it is over (a stopped run loses only the game in progress)</td></tr></table>
 <p><b>Using all cores:</b> one program uses one core; start several with <b>different seeds</b> (the same seed plays the same games again), at low priority:</p>
 <pre>for s in $(seq 1 12); do
   nohup nice -n 19 ./ChessFishDatagen 17000 8 $s gen1-v15-s$s.txt &gt; ../../../nnue/data/logs/gen1-s$s.log 2&gt;&amp;1 &amp;
@@ -3973,8 +3976,8 @@ pkill -f ChessFishDatagen       # stop them all</pre>
 <tr><td>3. PeSTO</td><td>neither</td></tr></table>
 <p>The UCI option <b>EvalFile</b> changes it: a file path loads that net, <code>&lt;embedded&gt;</code> goes back to the built-in one, <code>&lt;empty&gt;</code> uses PeSTO; a file that can't be loaded keeps the current evaluation. An <code>info string</code> after <code>uciok</code> and after every change says which evaluation is used.</p>
 <p><b>Embedding:</b> GCC's assembler instruction <code>.incbin</code> copies the net file's bytes into the program while it is compiled (Linux: <code>.rodata</code>, Windows: <code>.rdata</code>); <code>LoadEmbeddedNet</code> reads them with <code>LoadFromMemory</code>. The program needs no file at runtime, and it is about 400 KB larger. The block may be compiled in only one <code>.cpp</code> per program (here <code>main.cpp</code>).</p>
-<p><b>One CMake variable</b>, <code>NNUE_RELEASE_NET</code>, names the release net for both settings; <code>deploy/build_release.sh</code> embeds the same file in the Linux and Windows builds. Because every tag contains its own <code>nnue/release/</code> net and CMake file, <code>comparetest/build_version.sh</code> builds an old NNUE version with <i>its</i> net inside, even though it builds in a temporary folder that is deleted afterwards.</p>
-<p><b>A new version with a new net:</b> copy the net into <code>nnue/release/</code> under a new name, point <code>NNUE_RELEASE_NET</code> to it, add a row to <code>nnue/release/README.md</code> (data, training, loss, checksum), commit, tag. Old nets stay in the git history; a net is 386 KB, so plain git is fine (Git LFS only pays off for nets of tens of MB).</p>
+<p><b>One CMake variable</b>, <code>NNUE_RELEASE_NET</code>, names the release net for both settings (and for ChessFishDatagen's embedded net); <code>deploy/build_release.sh</code> names the same file on its own line (<code>net=…</code>) and embeds it in the Linux and Windows builds, so change both. Because every tag contains its own <code>nnue/release/</code> net and CMake file, <code>comparetest/build_version.sh</code> builds an old NNUE version with <i>its</i> net inside, even though it builds in a temporary folder that is deleted afterwards.</p>
+<p><b>A new version with a new net:</b> copy the net into <code>nnue/release/</code> under a new name, point <code>NNUE_RELEASE_NET</code> and <code>deploy/build_release.sh</code> to it, add a row to <code>nnue/release/README.md</code> (data, training, loss, checksum), commit, tag. Old nets stay in the git history; a net is 386 KB, so plain git is fine (Git LFS only pays off for nets of tens of MB).</p>
 
 <h2>16 · Speed: int16 and the incremental accumulator</h2>
 <p>The float network rebuilt for every evaluation was about 90× slower than PeSTO (0.39 M against 34 M evaluations per second): the search reached 4–5 plies less in the same time. Phase 7 makes it fast in three parts:</p>
@@ -4002,9 +4005,41 @@ pkill -f ChessFishDatagen       # stop them all</pre>
 <tr><td>White a queen up / a knight up / a pawn up</td><td class="n">+1274 / +458 / +61</td></tr>
 <tr><td>K+Q vs K / K+B+N vs K</td><td class="n">+1161 / +750</td></tr>
 <tr><td>K+B vs K (a draw)</td><td class="n">+431</td></tr></table>
+<p><b>After v16: the data rounds and H = 256</b> (compare tests at 100 ms per move; the winner of each round is the teacher of the next):</p>
+<table class="wrap"><tr><th>Net</th><th>Data (training positions)</th><th>Against</th><th class="n">Games</th><th class="n">Elo (95%)</th></tr>
+<tr><td>gen2</td><td>gen2, 27.5 M (scored by the v16 net)</td><td>v16</td><td class="n">41</td><td class="n">+153 (+75 to +250)</td></tr>
+<tr><td>gen1+gen2</td><td>61.8 M</td><td>gen2</td><td class="n">68</td><td class="n">about equal (stopped)</td></tr>
+<tr><td>gen2+gen3</td><td>48.2 M (gen3 scored by the gen2 net)</td><td>gen2</td><td class="n">271</td><td class="n">+48 (+12 to +84); 200 ms: +44</td></tr>
+<tr><td>gen3 alone</td><td>20.6 M</td><td>gen2+gen3</td><td class="n">101</td><td class="n">−63 (−121 to −8)</td></tr>
+<tr><td><b>gen2+gen3+gen4 = v16.1</b></td><td>82.9 M (gen4 scored by the gen2+gen3 net)</td><td>gen2+gen3</td><td class="n">185</td><td class="n">+49 (+8 to +92)</td></tr>
+<tr><td>gen3+gen4</td><td>55.3 M</td><td>v16.1</td><td class="n">76</td><td class="n">−65 (−124 to −9)</td></tr>
+<tr><td>gen4 alone</td><td>34.7 M</td><td>v16.1</td><td class="n">—</td><td class="n">failed</td></tr>
+<tr><td><b>H = 256</b> on gen2+gen3+gen4</td><td>82.9 M (the same as v16.1)</td><td>v16.1</td><td class="n">385</td><td class="n">+33 (+7 to +61)</td></tr></table>
+<table><tr><th>CCRL test (10 s + 0.1 s, 1 thread)</th><th class="n">Games</th><th class="n">Rating</th></tr>
+<tr><td>v16 (gen1 net), 11 opponents 2419–3128</td><td class="n">1100</td><td class="n">3000 ±26</td></tr>
+<tr><td>v16.1 (gen2+gen3+gen4 net), 8 opponents 2896–3208</td><td class="n">800</td><td class="n">3160 ±25</td></tr></table>
 <p>Known weak spots: an extra pawn is worth little to it (random openings in the data), and it does not know that K+B vs K is a draw; the search's insufficient-material rule covers the latter.</p>
 
-<h2>18 · Status and roadmap</h2>
+<h2>18 · The data loop in practice</h2>
+<p>The net improves itself round by round: the best net so far plays the self-play games of the next data generation, a new net is trained on that data, and a compare test decides whether it is better. It works because the data's scores come from a depth-8 <i>search</i> with the net at its leaves: the new net learns to see in one glance what that search found, so each round adds some look-ahead. The gains shrink as the net fills up (+153, +48, +49 here); when a round no longer wins, the net needs to grow (H) or the search needs work.</p>
+<table class="wrap"><tr><th>Step</th><th>Command</th><th>Notes</th></tr>
+<tr><td>1. datagen</td><td><code>for s in $(seq 401 412); do nohup nice -n 19 out/build/WSL-GCC-Release/ChessFishDatagen --net &lt;best net&gt; 1000000 8 $s nnue/data/gen5/gen5-&lt;teacher&gt;-s$s.txt &gt; /tmp/dg$s.log 2&gt;&amp;1 &amp; done</code></td><td><b>new seeds every round</b> (gen2 101+, gen3 201+, gen4 301+, gen5 401+): an old seed replays the same games; one folder per generation; check <code>head -3 /tmp/dg401.log</code> for the right evaluation; stop with <code>pkill -f ChessFishDatagen</code></td></tr>
+<tr><td>2. copy</td><td><code>cp -r nnue/data/gen5 ~/nnue-data/</code></td><td>the trainer reads WSL's own disk much faster than <code>/mnt/c</code> (seconds instead of minutes)</td></tr>
+<tr><td>3. train</td><td><code>ChessFishTrainer --name &lt;name&gt; --epochs 20 ~/nnue-data/gen2 … ~/nnue-data/gen5</code></td><td>~20 s per epoch per 30 M positions; every epoch is saved, use <code>e20</code>; the trainer reads only the files directly in the folders given</td></tr>
+<tr><td>4. check</td><td><code>printf "uci\nsetoption name EvalFile value &lt;net&gt;\nquit\n" | ChessFish5UCI | grep 'info string'</code></td><td>must name the file, not "could not load"</td></tr>
+<tr><td>5. compare test</td><td>versions <code>{ "new", "", …, "EvalFile=&lt;new net&gt;" }</code>, <code>{ "best", …, "EvalFile=&lt;best net&gt;" }</code></td><td>the <b>new</b> net first: "PASSED" then means it is better</td></tr>
+<tr><td>6. release</td><td>section 15</td><td>only the winner, with a CCRL test for its rating</td></tr></table>
+<p><b>What the rounds showed</b></p>
+<ul>
+<li><b>Train on the mix of the good generations.</b> gen2+gen3 beat gen2 and gen3 alone; gen2+gen3+gen4 beat gen3+gen4 and gen4 alone. More positions count at these sizes. Only the PeSTO-scored gen1 added nothing.</li>
+<li><b>One change per test</b> (data, H, search), so every result says what it came from. Both nets on the same code (<code>EvalFile</code>), or the old one on its tag.</li>
+<li><b>Judge by the Elo range, not the first games:</b> gen2+gen3+gen4 stood at +11 after 60 games and at +49 after 185. A run may be stopped when the whole range has stayed above 0 for a long stretch.</li>
+<li><b>No datagen during a test</b> (and no test during datagen): both want every core, and a busy CPU makes the engines play weaker.</li>
+<li><b>Amounts:</b> about 35 M positions per generation; 12 programs give ~5 M per hour on a free laptop and ~3–4 M per hour while working on it (VmmemWSL on "Below normal" in Task Manager keeps the laptop responsive). <code>/tmp</code> in WSL is cleared when WSL restarts: the logs go, the data in <code>nnue/data/</code> stays.</li>
+</ul>
+<p><b>Changing H</b> is one line, <code>constexpr int H</code> in <code>nnue/NetSize.h</code>; rebuild trainer and engine and train a new net. A program only loads nets of its own H, so after the change the old nets and the embedded release net no longer load: give the engine the new net with <code>EvalFile</code> and datagen with <code>--net</code>. Try it on a branch (<code>h256</code>), so main keeps working with the released net. The H = 256 net's validation loss on the same positions was about 5% lower (0.00762 vs 0.00798), and it trains almost as fast: the trainer's time goes mostly into reading positions and finding features, not into the neurons.</p>
+
+<h2>19 · Status and roadmap</h2>
 <table class="wrap"><tr><th>Phase</th><th>What</th><th>Proof that it works</th><th>Status</th></tr>
 <tr><td>1</td><td>feature encoding</td><td>exact indices; 92,884 mirrored positions</td><td class="done">done</td></tr>
 <tr><td>2</td><td>network (float): forward pass, save/load</td><td>hand-made weights; symmetry; round trip</td><td class="done">done</td></tr>
@@ -4012,11 +4047,13 @@ pkill -f ChessFishDatagen       # stop them all</pre>
 <tr><td>4</td><td>trainer</td><td>gradient check; overfitting 10 positions; validation loss on real data</td><td class="done">done</td></tr>
 <tr><td>5</td><td>the net in the engine, release folder, embedding</td><td>engine value = network; symmetry; search with the net</td><td class="done">done</td></tr>
 <tr><td>6</td><td>match against v15</td><td>Elo</td><td class="done">done (section 17)</td></tr>
-<tr><td>7</td><td>speed: int16, incremental accumulator</td><td>incremental = rebuild, exactly; int16 ≈ float</td><td class="done">done (v16)</td></tr></table>
-<p><b>Next:</b> the CCRL-scale rating of v16 (gauntlet with stronger opponents, 2850–3100); gen2 data generated <i>with</i> the net (ChessFishDatagen needs an option to load a net); then a bigger network (H = 256 or 512, later king buckets) when more data stops helping; hand-written AVX2 for more speed.</p>
+<tr><td>7</td><td>speed: int16, incremental accumulator</td><td>incremental = rebuild, exactly; int16 ≈ float</td><td class="done">done (v16)</td></tr>
+<tr><td>8</td><td>data rounds gen2–gen4 (<code>--net</code> in datagen)</td><td>compare tests per round; CCRL test 3160 ±25</td><td class="done">done (v16.1)</td></tr>
+<tr><td>9</td><td>H = 256 (<code>NetSize.h</code>)</td><td>+33 against v16.1 on the same data</td><td>under test (branch <code>h256</code>)</td></tr></table>
+<p><b>Next:</b> finish the H = 256 test (200 ms) and release it as v17; data rounds with the 256 net (gen5 …) until they stop winning; then SCReLU (cheap, no speed cost), hand-written AVX2 (needed before going bigger), H = 512 with output buckets, later king buckets. In between, search features (futility pruning, "improving", singular extensions) and endgame fixes (mop-up on top of the net, 50-move scaling).</p>
 <div class="tip"><p><b>The rule for the whole project:</b> simple and correct first, fast later. Every fast version is tested against the simple one, which stays as the reference.</p></div>
 
-<h2>19 · Tests</h2>
+<h2>20 · Tests</h2>
 <p>The NNUE tests are in <code>tests/Nnue.h</code> and run as five groups in <b>ChessFishTests</b>: "NNUE features", "NNUE forward", "NNUE data", "NNUE trainer" and "NNUE engine". What each test checks, with its expected values, is in the <b>test guide</b> (section "NNUE").</p>
 </div>
 </body></html>

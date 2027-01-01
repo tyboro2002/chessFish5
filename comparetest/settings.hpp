@@ -47,7 +47,8 @@ inline constexpr Mode MODE = Mode::RoundRobin;
 
 //   { name, ref, label, options }   - label and options are optional: { "v7", "v7" } works too
 inline const std::vector<Version> VERSIONS = {
-
+    { "h256",  "",      "H=256 net on gen2+gen3+gen4", "EvalFile=/mnt/c/Users/tybov/source/repos/chessFish5/nnue/nets/h256-gen2-3-4-e20.nnue" },
+    { "v16.1", "v16.1", "H=128 net on gen2+gen3+gen4" },
     //{ "gen2",   "v16", "v16 code + gen2 net",           "EvalFile=/mnt/c/Users/tybov/source/repos/chessFish5/nnue/nets/gen2-e20.nnue" },
     //{"v16.1", "v16.1", "NNUE gen4"},
     //{ "v16",    "v16", "NNUE gen1" },
@@ -134,7 +135,7 @@ inline constexpr double SPRT_BETA = 0.05;  // chance to miss a real improvement 
 // Subfolder of comparetest/results for this bench. Use a new name to keep a bench separate
 // (e.g. "2026-12-22 pp vs old versions"), or the same name to continue and add to an earlier one.
 // "" = the results folder itself. Load that folder's files into viewer.html to see the bench.
-inline const std::string RUN_FOLDER = "v16.3 gen4 nets"; //"general_compares_64"; //"general_compares";
+inline const std::string RUN_FOLDER = "v17 H256"; //"general_compares_64"; //"general_compares";
 
 // Every game is written to
 //   comparetest/results/<RUN_FOLDER>/<time control>/<name>@<commit>-vs-<name>@<commit>_games.txt

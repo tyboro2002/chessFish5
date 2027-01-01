@@ -7,5 +7,5 @@
 // NNUE_RELEASE_NET) no longer load: give the engine a net of the new size with the UCI option EvalFile, and release
 // one before embedding it.
 namespace nnue {
-    constexpr int H = 128;   // hidden neurons per view: 768 inputs -> H (x2: side to move, other side) -> 1 output
+    constexpr int H = 256;   // hidden neurons per view: 768 inputs -> H (x2: side to move, other side) -> 1 output
 }
