@@ -1093,6 +1093,57 @@ inline bool TestNnueUpdate() {
     return ok;
 }
 
+// Hand-written AVX2 (phase 8): OutputLayerAvx2, AddRowAvx2 and SubRowAvx2 must give EXACTLY what the plain versions
+// give, for any input: accumulator values below 0 and above QA (the clamp), weights over the whole int16 range,
+// sums that wrap around in int16, and an accumulator that is not 32-byte aligned (as nnueAcc in GameState).
+// In a build without AVX2 there is nothing to compare: the plain code is the only code.
+inline bool TestNnueAvx2() {
+#ifdef __AVX2__
+    bool ok = true;
+    std::mt19937 rng(31);
+    std::uniform_int_distribution<int> any(-32768, 32767), accDist(-600, 600), weightDist(-3000, 3000);
+    alignas(64) int16_t w2[2 * nnue::H];
+    alignas(64) int16_t row[nnue::H];
+    int16_t us[nnue::H + 1], them[nnue::H + 1];           // +1: used from index 1, so not 32-byte aligned
+    int16_t a1[nnue::H + 1], a2[nnue::H + 1];
+
+    long outputBad = 0, rowBad = 0;
+    const int rounds = 20000;
+    for (int t = 0; t < rounds; ++t) {
+        const bool extreme = t % 10 == 0;                  // every 10th round: the whole int16 range everywhere
+        for (int j = 0; j < 2 * nnue::H; ++j) w2[j] = (int16_t)(extreme ? any(rng) : weightDist(rng));
+        for (int j = 0; j < nnue::H; ++j) {
+            us[j + 1]   = (int16_t)(extreme ? any(rng) : accDist(rng));
+            them[j + 1] = (int16_t)(extreme ? any(rng) : accDist(rng));
+        }
+        const int32_t plain = nnue::OutputLayerScalar(us + 1, them + 1, w2);
+        const int32_t fast  = nnue::OutputLayerAvx2(us + 1, them + 1, w2);
+        if (plain != fast && ++outputBad <= 3)
+            std::cout << "  OutputLayerAvx2 " << fast << " != OutputLayerScalar " << plain << " (round " << t << ")\n";
+
+        for (int j = 0; j < nnue::H; ++j) { row[j] = (int16_t)any(rng); a1[j + 1] = a2[j + 1] = (int16_t)any(rng); }
+        if (t % 2) { nnue::AddRowScalar(a1 + 1, row); nnue::AddRowAvx2(a2 + 1, row); }
+        else       { nnue::SubRowScalar(a1 + 1, row); nnue::SubRowAvx2(a2 + 1, row); }
+        for (int j = 1; j <= nnue::H; ++j)
+            if (a1[j] != a2[j] && ++rowBad <= 3)
+                std::cout << "  " << (t % 2 ? "AddRowAvx2" : "SubRowAvx2") << " value " << j - 1 << ": " << a2[j]
+                          << " != " << a1[j] << " (round " << t << ")\n";
+    }
+    // The dispatchers must pick the AVX2 versions in this build.
+    const int32_t viaDispatch = nnue::OutputLayer(us + 1, them + 1, w2);
+    if (viaDispatch != nnue::OutputLayerAvx2(us + 1, them + 1, w2)) { std::cout << "  OutputLayer != OutputLayerAvx2\n"; ok = false; }
+
+    if (outputBad || rowBad) ok = false;
+    std::cout << "  AVX2: output layer " << rounds - outputBad << " of " << rounds << ", AddRow/SubRow " << rounds
+              << " rows with " << rowBad << " wrong values (clamp, full int16 range, wrap-around, unaligned)"
+              << (ok ? "" : " FAILED") << "\n";
+    return ok;
+#else
+    std::cout << "  AVX2: not in this build (no -mavx2 / -march=native with AVX2): only the plain code, nothing to compare\n";
+    return true;
+#endif
+}
+
 inline bool RunNnueEngineTests() {
     namespace fs = std::filesystem;
     const std::string netFile = (fs::temp_directory_path() / "chessfish_nnue_engine_test.nnue").string();
@@ -1103,6 +1154,7 @@ inline bool RunNnueEngineTests() {
     if (!nnue::Save(*net, netFile)) { std::cout << "  could not write the test net " << netFile << "\n"; return false; }
 
     bool ok = true;
+    ok &= TestNnueAvx2();                  // needs no net
     ok &= TestNnueLoadFromMemory(netFile);
     ok &= TestNnueLoadEvalFile(netFile);
     if (nnue::g_net) {                     // the next ones need a loaded net

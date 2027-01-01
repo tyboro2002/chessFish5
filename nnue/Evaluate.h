@@ -13,6 +13,9 @@
 #include <memory>
 #include <string>
 #include "Network.h"
+#ifdef __AVX2__
+#include <immintrin.h>   // AVX2 intrinsics (_mm256_...): the fast versions of the loops in this file
+#endif
 
 // The net used when nothing else is set: CMake sets this to <project>/nnue/release/<file> for the engine targets.
 #ifndef NNUE_DEFAULT_NET
@@ -107,8 +110,32 @@ namespace nnue {
         return st.whiteToMove ? cp : -cp;                                          // -> White's view
     }
 
+    static_assert(H % 16 == 0, "the AVX2 code handles 16 values at a time");
+
     // Adds one W1 row (H int16 values) to an accumulator.
-    inline void AddRow(int16_t* acc, const int16_t* row) { for (int j = 0; j < H; ++j) acc[j] += row[j]; }
+    inline void AddRowScalar(int16_t* acc, const int16_t* row) { 
+        for (int j = 0; j < H; ++j) {
+            acc[j] += row[j];
+        }
+    }
+
+#ifdef __AVX2__
+    inline void AddRowAvx2(int16_t* acc, const int16_t* row) {
+        for (int j = 0; j < H; j += 16) {
+            __m256i a = _mm256_loadu_si256((const __m256i*)(acc + j));   // 16 accumulator values (acc is not aligned: loadu)
+            __m256i r = _mm256_load_si256((const __m256i*)(row + j));    // 16 weights of the W1 row (aligned: load)
+            _mm256_storeu_si256((__m256i*)(acc + j), _mm256_add_epi16(a, r));   // 16 additions, written back to acc
+        }
+    }
+#endif
+
+    inline void AddRow(int16_t* acc, const int16_t* row) {
+        #ifdef __AVX2__
+                AddRowAvx2(acc, row);
+        #else
+                AddRowScalar(acc, row);
+        #endif
+    }
 
     // Rebuilds the cached accumulator of `st` for both views (WHITE, BLACK) from scratch,
     // and remembers for which pieces it was built (nnueBoards).
@@ -139,7 +166,29 @@ namespace nnue {
     }
 
     // Subtracts one W1 row from an accumulator (the opposite of AddRow).
-    inline void SubRow(int16_t* acc, const int16_t* row) { for (int j = 0; j < H; ++j) acc[j] -= row[j]; }
+    inline void SubRowScalar(int16_t* acc, const int16_t* row) {
+        for (int j = 0; j < H; ++j) {
+            acc[j] -= row[j];
+        }
+    }
+
+#ifdef __AVX2__
+    inline void SubRowAvx2(int16_t* acc, const int16_t* row) {
+        for (int j = 0; j < H; j += 16) {
+            __m256i a = _mm256_loadu_si256((const __m256i*)(acc + j));   // 16 accumulator values (acc is not aligned: loadu)
+            __m256i r = _mm256_load_si256((const __m256i*)(row + j));    // 16 weights of the W1 row (aligned: load)
+            _mm256_storeu_si256((__m256i*)(acc + j), _mm256_sub_epi16(a, r));   // 16 subtractions, written back to acc
+        }
+    }
+#endif
+
+    inline void SubRow(int16_t* acc, const int16_t* row) {
+#ifdef __AVX2__
+        SubRowAvx2(acc, row);
+#else
+        SubRowScalar(acc, row);
+#endif
+    }
 
     // Brings the cached accumulator of `st` up to date with its pieces, as cheaply as possible.
     // `st` is usually a copy of its parent, so it inherits the parent's accumulator together with the pieces that
@@ -217,13 +266,93 @@ namespace nnue {
         return true;
     }
 
-    //// The network's evaluation of `st` in centipawns, from WHITE's view (like EvaluateMaterial).
-    //// Only call this when g_net is set.
-    //inline int NnueEvaluate(const GameState& st) {
-    //    const float sideToMove = Forward(*g_net, st) * EVAL_SCALE;              // centipawns for the side to move
-    //    const int cp = std::clamp((int)std::lround(sideToMove), -20000, 20000);   // far from the mate scores (900000+)
-    //    return st.whiteToMove ? cp : -cp;                                         // -> White's view
-    //}
+
+    // The output layer without b2: the sum over both views of clamp(acc[j], 0, QA) * W2[j].
+    // us = the side to move's view (weights W2[0 .. H-1]), them = the other view (W2[H .. 2H-1]).
+    // The plain version: always compiled, so the tests can compare a faster (AVX2) version with it.
+    inline int32_t OutputLayerScalar(const int16_t* us, const int16_t* them, const int16_t* W2) {
+        int32_t out = 0;
+        for (int j = 0; j < H; ++j) {
+            out += std::clamp<int32_t>(us[j], 0, QA) * W2[j];          // "us" half: W2[0 .. H-1]
+            out += std::clamp<int32_t>(them[j], 0, QA) * W2[H + j];    // "them" half: W2[H .. 2H-1]
+        }
+        return out;
+    }
+
+#ifdef __AVX2__
+    // The same as OutputLayerScalar, 16 values at a time with AVX2. Must give EXACTLY the same result (the tests
+    // compare the two). A __m256i holds 256 bits = 16 int16 values, or 8 int32 values.
+    //
+    // How the instruction names are built: _mm256_<what it does>_<how it sees the register>
+    //   _mm256_ ...   works on a 256-bit register (__m256i); _mm_ ... on a 128-bit one (__m128i)
+    //   ..._si256     "signed integer, 256 bits": the register as ONE block of bits. Used where the contents don't
+    //                 matter: loading, storing, setting to zero, taking a half.
+    //   ..._epi16     "extended packed integers, 16 bits": the register as 16 separate int16 values ("lanes"),
+    //                 each handled on its own. ..._epi32: as 8 int32 lanes.
+    //   So the same __m256i is 16 x int16 for _mm256_max_epi16 and 8 x int32 for _mm256_add_epi32: the instruction
+    //   decides, not the variable.
+    //
+    // The instructions used here:
+    //   _mm256_setzero_si256()           all 256 bits 0
+    //   _mm256_set1_epi16(x)             x in all 16 int16 lanes
+    //   _mm256_loadu_si256(p)            load 32 bytes (16 int16) starting at address p; "u" = unaligned: p may be
+    //                                    any address
+    //   _mm256_load_si256(p)             the same, but p must be a multiple of 32 ("aligned"). A little faster; an
+    //                                    unaligned p crashes the program
+    //   _mm256_max_epi16(a, b)           per lane the larger of a and b, 16 at once
+    //   _mm256_min_epi16(a, b)           per lane the smaller: min(max(v, 0), QA) = clamp(v, 0, QA)
+    //   _mm256_madd_epi16(a, b)          the 16 products a[i]*b[i] as int32, neighbours added: 8 int32 results
+    //                                    (a0*b0 + a1*b1, a2*b2 + a3*b3, ...); int32, so nothing overflows
+    //   _mm256_add_epi32(a, b)           8 int32 additions
+    //   _mm256_castsi256_si128(a)        the lower 128 bits (4 int32) as a __m128i; costs nothing (only a new view)
+    //   _mm256_extracti128_si256(a, 1)   the upper 128 bits (4 int32) as a __m128i
+    //   _mm_add_epi32(a, b)              4 int32 additions
+    //   _mm_shuffle_epi32(a, imm)        rearrange the 4 int32 lanes: 0x4E = swap the two halves (2, 3, 0, 1),
+    //                                    0xB1 = swap neighbours (1, 0, 3, 2)
+    //   _mm_cvtsi128_si32(a)             the lowest int32 lane as a normal int
+    inline int32_t OutputLayerAvx2(const int16_t* us, const int16_t* them, const int16_t* W2) {
+        // three constant registers:
+        const __m256i zero = _mm256_setzero_si256();     // 16 x 0   (lower bound of the clamp)
+        const __m256i qa = _mm256_set1_epi16(QA);        // 16 x QA  (upper bound of the clamp)
+        __m256i sum = _mm256_setzero_si256();            // 8 int32 running sums, all 0
+
+        for (int j = 0; j < H; j += 16) {
+            // "us": 16 accumulator values, clamped to 0..QA, times their 16 weights W2[j ..]
+            __m256i v = _mm256_loadu_si256((const __m256i*)(us + j));
+            v = _mm256_min_epi16(_mm256_max_epi16(v, zero), qa);
+            __m256i w = _mm256_load_si256((const __m256i*)(W2 + j));
+            sum = _mm256_add_epi32(sum, _mm256_madd_epi16(v, w));
+
+            // "them": the same with the other view and the weights W2[H + j ..]
+            v = _mm256_loadu_si256((const __m256i*)(them + j));
+            v = _mm256_min_epi16(_mm256_max_epi16(v, zero), qa);
+            w = _mm256_load_si256((const __m256i*)(W2 + H + j));
+            sum = _mm256_add_epi32(sum, _mm256_madd_epi16(v, w));
+        }
+
+        // add the 8 int32 values in `sum` into one number:
+        //   Example with the 8 sums [a, b, c, d, e, f, g, h]:
+        //     lower half + upper half        -> s = [a+e, b+f, c+g, d+h]             (call these [A, B, C, D])
+        //     shuffle 0x4E swaps the halves   -> [C, D, A, B];  add -> [A+C, B+D, A+C, B+D]
+        //     shuffle 0xB1 swaps neighbours   -> [B+D, A+C, B+D, A+C];  add -> [A+B+C+D, ...]
+        //     _mm_cvtsi128_si32 takes lane 0  -> A+B+C+D = the total of all 8
+        __m128i s = _mm_add_epi32(_mm256_castsi256_si128(sum),        // lower 4 int32
+                                  _mm256_extracti128_si256(sum, 1));  // + upper 4 int32
+        s = _mm_add_epi32(s, _mm_shuffle_epi32(s, 0x4E));              // + the pair swapped: 2 sums left
+        s = _mm_add_epi32(s, _mm_shuffle_epi32(s, 0xB1));              // + neighbour swapped: 1 sum left
+        return _mm_cvtsi128_si32(s);                                   // the lowest int32
+    }
+#endif
+
+    // The output layer without b2: the AVX2 version when the compiler may use AVX2 (-mavx2, -march=native on a CPU
+    // that has it), otherwise the plain one. Both give exactly the same result.
+    inline int32_t OutputLayer(const int16_t* us, const int16_t* them, const int16_t* W2) {
+#ifdef __AVX2__
+        return OutputLayerAvx2(us, them, W2);
+#else
+        return OutputLayerScalar(us, them, W2);
+#endif
+    }
 
     // The network's evaluation of `st` in centipawns, from WHITE's view (like EvaluateMaterial).
     // Fast version (phase 7): the cached int16 accumulator, updated incrementally; only the output layer is computed.
@@ -236,11 +365,7 @@ namespace nnue {
         const int16_t* them = st.nnueAcc[st.whiteToMove ? BLACK : WHITE];
         // 3. the output layer, exactly as in QuantizedEvaluate:
         const QNet& q = *g_qnet;
-        int32_t out = q.b2;   
-        for (int j = 0; j < H; ++j) {
-            out += std::clamp<int32_t>(us[j], 0, QA) * q.W2[j];          // "us" half: W2[0 .. H-1]
-            out += std::clamp<int32_t>(them[j], 0, QA) * q.W2[H + j];    // "them" half: W2[H .. 2H-1]
-        }
+        const int32_t out = q.b2 + OutputLayer(us, them, q.W2);
 
         const int64_t sideToMove = (int64_t)out * (int64_t)EVAL_SCALE / (QA * QB);
         const int cp = (int)std::clamp<int64_t>(sideToMove, -20000, 20000);
